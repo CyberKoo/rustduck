@@ -1,0 +1,44 @@
+# Rust build artifacts
+**/target/
+
+# Generated native compilation databases
+**/compile_commands.json
+**/build_commands.json
+
+# Local benchmark measurements and profiler output
+benchmark-results/
+
+# Local AI analysis artifacts
+graphify-out/
+
+# Native build artifacts
+*.o
+*.obj
+*.a
+*.so
+*.so.*
+*.dylib
+*.dll
+
+# RustRover / IntelliJ IDEA
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Other editors
+.vscode/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.swp
+*.swo
+*~
+
+# Local environment files
+.env
+.env.*
+!.env.example

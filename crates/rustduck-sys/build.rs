@@ -1,0 +1,372 @@
+use std::collections::HashSet;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const SUPPORTED_TSDUCK_MAJOR: u32 = 3;
+const SUPPORTED_TSDUCK_MINOR: u32 = 44;
+
+// This is the only native source manifest. CXX compilation, rerun directives,
+// compile_commands.json, and source completeness validation derive from it.
+const NATIVE_SOURCES: &[&str] = &[
+    "native/abi_probe.cpp",
+    "native/bridge/analyzer.cpp",
+    "native/bridge/analyzer_pmt.cpp",
+    "native/bridge/context.cpp",
+    "native/bridge/input_switcher.cpp",
+    "native/bridge/memory_handler.cpp",
+    "native/bridge/processor.cpp",
+    "native/bridge/report.cpp",
+    "native/bridge/section_file.cpp",
+    "native/bridge/system_monitor.cpp",
+    "native/bridge/test_hooks.cpp",
+];
+const NATIVE_HEADERS: &[&str] = &[
+    "native/abi_probe.h",
+    "native/exception_boundary.h",
+    "native/tspy.h",
+    "native/bridge/analyzer.h",
+    "native/bridge/analyzer_pmt.h",
+    "native/bridge/common.h",
+    "native/bridge/context.h",
+    "native/bridge/input_switcher.h",
+    "native/bridge/memory_handler.h",
+    "native/bridge/processor.h",
+    "native/bridge/report.h",
+    "native/bridge/section_file.h",
+    "native/bridge/system_monitor.h",
+    "native/bridge/test_hooks.h",
+];
+
+#[derive(Debug)]
+struct TsduckHeaderVersion {
+    major: u32,
+    minor: u32,
+    path: PathBuf,
+}
+
+fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
+    let output = Command::new(program).args(args).output().ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn parse_include_dirs(flags: &str) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut pending_include = false;
+    for flag in flags.split_whitespace() {
+        if pending_include {
+            dirs.push(PathBuf::from(flag));
+            pending_include = false;
+        } else if flag == "-I" {
+            pending_include = true;
+        } else if let Some(path) = flag.strip_prefix("-I") {
+            if !path.is_empty() {
+                dirs.push(PathBuf::from(path));
+            }
+        }
+    }
+    dirs
+}
+
+fn include_dirs(tsconfig_cflags: Option<&str>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(path) = env::var_os("TSDUCK_INCLUDE_DIR") {
+        let path = PathBuf::from(path);
+        dirs.extend([path.clone(), path.join("tsduck"), path.join("tscore")]);
+    }
+    if let Some(prefix) = env::var_os("TSDUCK_PREFIX") {
+        let include = PathBuf::from(prefix).join("include");
+        dirs.extend([
+            include.clone(),
+            include.join("tsduck"),
+            include.join("tscore"),
+        ]);
+    }
+    if let Some(flags) = tsconfig_cflags {
+        dirs.extend(parse_include_dirs(flags));
+    }
+    dirs.extend([
+        PathBuf::from("/usr/include/tsduck"),
+        PathBuf::from("/usr/include/tscore"),
+        PathBuf::from("/usr/local/include/tsduck"),
+        PathBuf::from("/usr/local/include/tscore"),
+        PathBuf::from("/opt/tsduck/include/tsduck"),
+        PathBuf::from("/opt/tsduck/include/tscore"),
+    ]);
+
+    let mut seen = HashSet::new();
+    dirs.retain(|path| seen.insert(path.clone()));
+    dirs
+}
+
+fn find_version_header(dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter().find_map(|dir| {
+        let candidates = [dir.join("tsVersion.h"), dir.join("tscore/tsVersion.h")];
+        candidates.into_iter().find(|path| path.is_file())
+    })
+}
+
+fn parse_version_macro(source: &str, name: &str, path: &Path) -> u32 {
+    for line in source.lines() {
+        let mut words = line.split_whitespace();
+        if words.next() == Some("#define") && words.next() == Some(name) {
+            if let Some(value) = words.next() {
+                return value.parse().unwrap_or_else(|error| {
+                    panic!(
+                        "TSDuck version macro {name} in {} is not an integer: {error}",
+                        path.display()
+                    )
+                });
+            }
+        }
+    }
+    panic!(
+        "TSDuck version header {} does not define {name}",
+        path.display()
+    );
+}
+
+fn tsduck_header_version(dirs: &[PathBuf]) -> TsduckHeaderVersion {
+    let path = find_version_header(dirs).unwrap_or_else(|| {
+        panic!(
+            "TSDuck version header tsVersion.h was not found; set TSDUCK_PREFIX or TSDUCK_INCLUDE_DIR to a complete TSDuck 3.44 development installation"
+        )
+    });
+    let source = fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("unable to read {}: {error}", path.display()));
+    let major = parse_version_macro(&source, "TS_VERSION_MAJOR", &path);
+    let minor = parse_version_macro(&source, "TS_VERSION_MINOR", &path);
+    if (major, minor) != (SUPPORTED_TSDUCK_MAJOR, SUPPORTED_TSDUCK_MINOR) {
+        panic!(
+            "unsupported TSDuck headers {major}.{minor} from {}; rustduck supports only {SUPPORTED_TSDUCK_MAJOR}.{SUPPORTED_TSDUCK_MINOR}.x. Select matching headers with TSDUCK_PREFIX/TSDUCK_INCLUDE_DIR and matching libraries with TSDUCK_LIBRARY_DIR",
+            path.display()
+        );
+    }
+    TsduckHeaderVersion { major, minor, path }
+}
+
+fn write_version_constants(version: &TsduckHeaderVersion) {
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo must provide OUT_DIR"));
+    let source = format!(
+        "/// Major TSDuck version parsed from the native headers.\npub const TSDUCK_HEADER_VERSION_MAJOR: u32 = {};\n\n/// Minor TSDuck version parsed from the native headers.\npub const TSDUCK_HEADER_VERSION_MINOR: u32 = {};\n",
+        version.major, version.minor
+    );
+    fs::write(out_dir.join("tsduck_version.rs"), source).unwrap_or_else(|error| {
+        panic!(
+            "unable to write version constants for {}: {error}",
+            version.path.display()
+        )
+    });
+}
+
+fn configure_native_build(build: &mut cc::Build, dirs: &[PathBuf], flags: Option<&str>) {
+    for dir in dirs {
+        if dir.is_dir() {
+            build.include(dir);
+        }
+    }
+    if let Some(flags) = flags {
+        for flag in flags.split_whitespace() {
+            if let Some(define) = flag.strip_prefix("-D") {
+                if !define.is_empty() {
+                    build.define(define, None::<&str>);
+                }
+            } else if flag.starts_with("-std=") {
+                build.flag(flag);
+            }
+        }
+    }
+}
+
+fn profile_target_directory(manifest_dir: &Path) -> PathBuf {
+    // OUT_DIR is <target>/<profile>/build/<package-hash>/out. The compile
+    // database belongs to this active profile, not a stale workspace-level
+    // database from a prior native source manifest.
+    env::var_os("OUT_DIR")
+        .and_then(|path| {
+            PathBuf::from(path)
+                .ancestors()
+                .nth(3)
+                .map(Path::to_path_buf)
+        })
+        .unwrap_or_else(|| manifest_dir.join("target"))
+}
+
+fn generate_compile_commands(manifest_dir: &Path, compiler: &cc::Tool) -> std::io::Result<()> {
+    let mut common_arguments = vec![compiler.path().to_string_lossy().into_owned()];
+    common_arguments.extend(
+        compiler
+            .args()
+            .iter()
+            .map(|argument| argument.to_string_lossy().into_owned()),
+    );
+    let directory = manifest_dir.to_string_lossy().into_owned();
+    let commands = NATIVE_SOURCES
+        .iter()
+        .map(|source| {
+            let source_path = manifest_dir.join(source);
+            let mut arguments = common_arguments.clone();
+            arguments.extend([
+                "-fsyntax-only".to_owned(),
+                source_path.to_string_lossy().into_owned(),
+            ]);
+            serde_json::json!({
+                "directory": directory,
+                "arguments": arguments,
+                "file": source_path.to_string_lossy(),
+            })
+        })
+        .collect::<Vec<_>>();
+    let target_directory = profile_target_directory(manifest_dir);
+    fs::create_dir_all(&target_directory)?;
+    fs::write(
+        target_directory.join("compile_commands.json"),
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&commands).expect("serialize compile commands")
+        ),
+    )
+}
+
+fn validate_native_manifest(manifest_dir: &Path) {
+    let native_dir = manifest_dir.join("native");
+    let mut discovered_sources = Vec::new();
+    let mut discovered_headers = Vec::new();
+    collect_native_files(
+        &native_dir,
+        &mut discovered_sources,
+        &mut discovered_headers,
+    )
+    .unwrap_or_else(|error| panic!("unable to inspect {}: {error}", native_dir.display()));
+
+    for (kind, discovered, manifest) in [
+        ("source", discovered_sources, NATIVE_SOURCES.to_vec()),
+        ("header", discovered_headers, NATIVE_HEADERS.to_vec()),
+    ] {
+        let discovered = discovered
+            .iter()
+            .map(|path| {
+                path.strip_prefix(manifest_dir)
+                    .expect("native file is beneath manifest dir")
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect::<HashSet<_>>();
+        let manifest = manifest
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<HashSet<_>>();
+        if discovered != manifest {
+            panic!(
+                "native {kind} manifest mismatch; discovered {discovered:?}, manifest {manifest:?}"
+            );
+        }
+    }
+}
+
+fn collect_native_files(
+    directory: &Path,
+    sources: &mut Vec<PathBuf>,
+    headers: &mut Vec<PathBuf>,
+) -> std::io::Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect_native_files(&path, sources, headers)?;
+        } else if path.extension().is_some_and(|extension| extension == "cpp") {
+            sources.push(path);
+        } else if path.extension().is_some_and(|extension| extension == "h") {
+            headers.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn link_tsduck() {
+    if let Some(library_dir) = env::var_os("TSDUCK_LIBRARY_DIR") {
+        let path = PathBuf::from(library_dir);
+        println!("cargo:rustc-link-search=native={}", path.display());
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", path.display());
+    } else if let Some(path) = command_stdout("tsconfig", &["--lib"]) {
+        let path = path.trim();
+        if Path::new(path).is_dir() {
+            println!("cargo:rustc-link-search=native={path}");
+            println!("cargo:rustc-link-arg=-Wl,-rpath,{path}");
+        }
+    }
+    if let Some(flags) = command_stdout("tsconfig", &["--libs"]) {
+        for flag in flags.split_whitespace() {
+            if let Some(library) = flag.strip_prefix("-l") {
+                if !library.is_empty() {
+                    println!("cargo:rustc-link-lib=dylib={library}");
+                }
+            } else if let Some(path) = flag.strip_prefix("-L") {
+                if !path.is_empty() {
+                    println!("cargo:rustc-link-search=native={path}");
+                }
+            } else if flag == "-pthread" {
+                println!("cargo:rustc-link-arg=-pthread");
+            }
+        }
+    } else {
+        println!("cargo:rustc-link-lib=dylib=tsduck");
+        println!("cargo:rustc-link-lib=dylib=tscore");
+    }
+}
+
+fn main() {
+    let manifest_dir = PathBuf::from(
+        env::var_os("CARGO_MANIFEST_DIR").expect("Cargo must provide CARGO_MANIFEST_DIR"),
+    );
+    validate_native_manifest(&manifest_dir);
+    println!("cargo:rerun-if-env-changed=DOCS_RS");
+    if env::var_os("DOCS_RS").is_some() {
+        write_version_constants(&TsduckHeaderVersion {
+            major: SUPPORTED_TSDUCK_MAJOR,
+            minor: SUPPORTED_TSDUCK_MINOR,
+            path: PathBuf::from("docs.rs"),
+        });
+        return;
+    }
+
+    let tsconfig_cflags = command_stdout("tsconfig", &["--cflags"]);
+    let include_dirs = include_dirs(tsconfig_cflags.as_deref());
+    let version = tsduck_header_version(&include_dirs);
+    write_version_constants(&version);
+
+    let mut native = cxx_build::bridge("src/bridge.rs");
+    native.warnings(true).flag_if_supported("-std=c++20");
+    for source in NATIVE_SOURCES {
+        native.file(source);
+    }
+    configure_native_build(&mut native, &include_dirs, tsconfig_cflags.as_deref());
+    if env::var_os("CARGO_FEATURE_NATIVE_TEST_HOOKS").is_some() {
+        native.define("RUSTDUCK_NATIVE_TEST_HOOKS", "1");
+    }
+    if let Err(error) = generate_compile_commands(&manifest_dir, &native.get_compiler()) {
+        println!("cargo:warning=unable to generate compile_commands.json: {error}");
+    }
+    native.compile("rustduck_bridge");
+
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/bridge.rs");
+    for source in NATIVE_SOURCES {
+        println!("cargo:rerun-if-changed={source}");
+    }
+    for header in NATIVE_HEADERS {
+        println!("cargo:rerun-if-changed={header}");
+    }
+    for name in [
+        "TSDUCK_PREFIX",
+        "TSDUCK_INCLUDE_DIR",
+        "TSDUCK_LIBRARY_DIR",
+        "PATH",
+    ] {
+        println!("cargo:rerun-if-env-changed={name}");
+    }
+    link_tsduck();
+}

@@ -1,0 +1,5 @@
+# rustduck AI Rules Compatibility Entry
+
+The authoritative AI development instructions are in [`AGENTS.md`](AGENTS.md).
+Read that file first and follow its task-routing table. This compatibility file
+stays pointer-only so each rule has one authoritative owner.

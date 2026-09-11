@@ -1,0 +1,28 @@
+[package]
+name = "rustduck"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Ergonomic rustduck facade with opt-in transport-stream extensions"
+license = "BSD-3-Clause"
+repository = "https://github.com/CyberKoo/rustduck"
+documentation = "https://docs.rs/rustduck"
+readme = "README.md"
+keywords = ["tsduck", "mpeg", "transport-stream", "ffi", "bindings"]
+categories = ["multimedia", "api-bindings"]
+
+[features]
+default = []
+ext-transport-stream = ["dep:rustduck-ext-transport-stream"]
+ext-resync = ["ext-transport-stream", "dep:rustduck-ext-resync"]
+
+[dependencies]
+rustduck-core = { version = "=1.0.0", path = "../rustduck-core" }
+rustduck-ext-transport-stream = { version = "=1.0.0", path = "../../ext/transport-stream", optional = true }
+rustduck-ext-resync = { version = "=1.0.0", path = "../../ext/resync", optional = true }
+
+[package.metadata.docs.rs]
+# docs.rs builds default features only; enable the extension features so the
+# `rustduck::ext::*` modules linked from the README are documented instead of
+# returning 404.
+features = ["ext-transport-stream", "ext-resync"]

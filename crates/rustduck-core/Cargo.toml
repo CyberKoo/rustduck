@@ -1,0 +1,22 @@
+[package]
+name = "rustduck-core"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Safe typed TSDuck core bindings for rustduck"
+license = "BSD-3-Clause"
+repository = "https://github.com/CyberKoo/rustduck"
+documentation = "https://docs.rs/rustduck-core"
+readme = "README.md"
+keywords = ["tsduck", "mpeg", "transport-stream", "ffi", "bindings"]
+categories = ["multimedia", "api-bindings"]
+
+[dependencies]
+cxx = "1.0"
+rustduck-sys = { version = "=1.0.0", path = "../rustduck-sys" }
+thiserror = "2.0"
+
+[dev-dependencies]
+# Turns on rustduck-sys' native fault-injection seams for this crate's own
+# tests through Cargo feature unification; downstream builds never see them.
+rustduck-sys = { version = "=1.0.0", path = "../rustduck-sys", features = ["native_test_hooks"] }

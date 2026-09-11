@@ -1,0 +1,18 @@
+[package]
+name = "rustduck-ext-resync"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Bounded pure Rust MPEG transport-stream resynchronization for rustduck extensions"
+license = "BSD-3-Clause"
+repository = "https://github.com/CyberKoo/rustduck"
+documentation = "https://docs.rs/rustduck-ext-resync"
+readme = "README.md"
+keywords = ["mpeg", "transport-stream", "resync"]
+categories = ["multimedia"]
+
+[dependencies]
+rustduck-ext-transport-stream = { version = "=1.0.0", path = "../transport-stream" }
+
+[lib]
+path = "src/lib.rs"

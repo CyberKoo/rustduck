@@ -1,0 +1,37 @@
+#ifndef RUSTDUCK_BRIDGE_INPUT_SWITCHER_H
+#define RUSTDUCK_BRIDGE_INPUT_SWITCHER_H
+
+#include "rustduck-sys/native/bridge/common.h"
+#include "rustduck-sys/native/bridge/memory_handler.h"
+#include "rustduck-sys/native/bridge/report.h"
+
+#include <memory>
+
+struct RustDuckInputSwitcherConfig;
+
+class RustDuckInputSwitcher final {
+public:
+  explicit RustDuckInputSwitcher(void *switcher) noexcept;
+  ~RustDuckInputSwitcher() noexcept;
+
+  RustDuckInputSwitcher(const RustDuckInputSwitcher &) = delete;
+  RustDuckInputSwitcher &operator=(const RustDuckInputSwitcher &) = delete;
+
+  void *raw() const noexcept;
+
+private:
+  void *switcher_;
+};
+
+std::unique_ptr<RustDuckInputSwitcher>
+rustduck_input_switcher_new(const RustDuckReport &report);
+void rustduck_input_switcher_register_input(RustDuckInputSwitcher &switcher,
+                                            const RustDuckMemoryHandler &handler);
+void rustduck_input_switcher_register_output(RustDuckInputSwitcher &switcher,
+                                             const RustDuckMemoryHandler &handler);
+bool rustduck_input_switcher_start(RustDuckInputSwitcher &switcher,
+                                   const RustDuckInputSwitcherConfig &config);
+void rustduck_input_switcher_stop(RustDuckInputSwitcher &switcher);
+void rustduck_input_switcher_wait(RustDuckInputSwitcher &switcher);
+
+#endif

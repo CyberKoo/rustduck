@@ -1,0 +1,31 @@
+[package]
+name = "rustduck-sys"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Raw Rust FFI bindings to the C ABI used by TSDuck's Python API"
+license = "BSD-3-Clause"
+repository = "https://github.com/CyberKoo/rustduck"
+documentation = "https://docs.rs/rustduck-sys"
+readme = "README.md"
+keywords = ["tsduck", "mpeg", "transport-stream", "ffi", "bindings"]
+categories = ["multimedia", "external-ffi-bindings"]
+links = "tsduck"
+build = "build.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+# Underscored so cxx-build can evaluate `#[cfg(feature = "native_test_hooks")]`
+# in the bridge: it matches Cargo's `CARGO_FEATURE_*` spelling case-insensitively
+# but does not fold '-' into '_'.
+native_test_hooks = []
+
+[build-dependencies]
+cc = "1.2"
+cxx-build = "1.0"
+serde_json = "1.0"
+
+[dependencies]
+cxx = "1.0"

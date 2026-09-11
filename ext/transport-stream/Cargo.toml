@@ -1,0 +1,15 @@
+[package]
+name = "rustduck-ext-transport-stream"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Pure Rust MPEG transport-stream packet primitives for rustduck extensions"
+license = "BSD-3-Clause"
+repository = "https://github.com/CyberKoo/rustduck"
+documentation = "https://docs.rs/rustduck-ext-transport-stream"
+readme = "README.md"
+keywords = ["mpeg", "transport-stream", "packet"]
+categories = ["multimedia"]
+
+[lib]
+path = "src/lib.rs"
