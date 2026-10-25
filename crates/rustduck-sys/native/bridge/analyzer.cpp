@@ -9,15 +9,47 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <type_traits>
 
 #include <tsTSAnalyzer.h>
 #include <tsTSPacketMetadata.h>
 
 namespace {
 
-// Builds a ts::BitRate from a bits-per-second value. BitRate is a compile-time
-// choice in TSDuck, so this mirrors the installed implementation.
+#if defined(TS_BITRATE_FIXED)
+static_assert(
+    std::is_same_v<ts::BitRate,
+                   ts::FixedPoint<std::int64_t, TS_BITRATE_DECIMALS>>);
+#elif defined(TS_BITRATE_FLOAT)
+static_assert(
+    std::is_same_v<ts::BitRate,
+                   ts::FloatingPoint<double, TS_BITRATE_DISPLAY_DECIMALS>>);
+#elif defined(TS_BITRATE_FRACTION)
+static_assert(std::is_same_v<ts::BitRate, ts::Fraction<std::uint64_t>>);
+#elif defined(TS_BITRATE_INTEGER)
+static_assert(std::is_same_v<ts::BitRate, ts::Integer<std::uint64_t>>);
+#else
+#error "unsupported TSDuck BitRate representation"
+#endif
+
+#if defined(TS_BITRATE_FRACTION) || defined(TS_BITRATE_INTEGER)
+ts::BitRate make_unsigned_bitrate(double value) {
+  const long double rounded = std::round(static_cast<long double>(value));
+  if (rounded >=
+      static_cast<long double>(std::numeric_limits<std::uint64_t>::max())) {
+    return ts::BitRate(std::numeric_limits<std::uint64_t>::max());
+  }
+  return ts::BitRate(static_cast<std::uint64_t>(rounded));
+}
+#endif
+
+// The conversion point enforces one input domain for every caller and native
+// representation, including representations that narrow to integers.
 ts::BitRate make_bitrate(double value) {
+  if (!std::isfinite(value) || value < 0.0) {
+    throw std::invalid_argument(
+        "bitrate hint must be finite and non-negative");
+  }
 #if defined(TS_BITRATE_FIXED)
   const long double scaled =
       std::round(static_cast<long double>(value) *
@@ -33,13 +65,8 @@ ts::BitRate make_bitrate(double value) {
   return ts::BitRate(static_cast<std::int64_t>(scaled), true);
 #elif defined(TS_BITRATE_FLOAT)
   return ts::BitRate(value);
-#else
-  const long double rounded = std::round(static_cast<long double>(value));
-  if (rounded >=
-      static_cast<long double>(std::numeric_limits<std::uint64_t>::max())) {
-    return ts::BitRate(std::numeric_limits<std::uint64_t>::max());
-  }
-  return ts::BitRate(static_cast<std::uint64_t>(rounded));
+#elif defined(TS_BITRATE_FRACTION) || defined(TS_BITRATE_INTEGER)
+  return make_unsigned_bitrate(value);
 #endif
 }
 
@@ -64,8 +91,9 @@ ts::BitRateConfidence confidence_from_value(std::uint8_t value) {
 
 } // namespace
 
-RustDuckTSAnalyzer::RustDuckTSAnalyzer(ts::DuckContext &context)
-    : ts::TSAnalyzer(context), pmt_collector_(context) {}
+RustDuckTSAnalyzer::RustDuckTSAnalyzer(const RustDuckDuckContext &context)
+    : RustDuckAnalyzerContextLease(context.retain()),
+      ts::TSAnalyzer(context.native()), pmt_collector_(context.native()) {}
 
 void RustDuckTSAnalyzer::feed(const ts::TSPacket &packet,
                               const ts::TSPacketMetadata &metadata) {
@@ -174,7 +202,7 @@ RustDuckAnalyzerReport RustDuckTSAnalyzer::snapshot() {
 std::unique_ptr<RustDuckTSAnalyzer>
 rustduck_analyzer_new(const RustDuckDuckContext &context) {
   rustduck_test_maybe_fail(RustDuckFailurePoint::AnalyzerConstruct);
-  return std::make_unique<RustDuckTSAnalyzer>(context.native());
+  return std::make_unique<RustDuckTSAnalyzer>(context);
 }
 
 void rustduck_analyzer_feed(RustDuckTSAnalyzer &analyzer,

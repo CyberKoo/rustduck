@@ -2,6 +2,54 @@
 
 All notable release contents of rustduck are documented in this file.
 
+## [1.1.0] - 2026-10-25
+
+### Added
+
+- `LogCallbackUtf16`, `PluginCallbackUtf16`, `UChar`, and the corresponding
+  `tspyNewPy*Utf16` constructors expose TSDuck's actual callback ABI. Integration
+  tests exercise these declarations against the installed TSDuck library.
+- `Standards::ALL` and `Standards::all()` expose every defined standards bit.
+  `Error::ResourceExhausted` reports bounded process-resource exhaustion.
+- Manifest lints, stable formatting and Clippy checks, CI, and a Rust 1.85 check
+  enforce the existing safety and compatibility contracts.
+
+### Fixed
+
+- Native bridge owners retain reports, contexts, and registered handlers until
+  dependent destruction completes, preserving safe calls when upstream bridge
+  handles are dropped first. Asynchronous report shutdown follows the last
+  dependent owner, and native construction failures release retained resources.
+- Processor abort tokens wake blocked memory-input and memory-output callbacks,
+  including input callbacks reached during startup. Completed orderly termination
+  waits detach queues so later requests preserve output available for draining.
+- Native log and plugin callbacks now use TSDuck's UTF-16 pointer types, and log
+  callbacks return a null pointer through the expected `void*` return channel.
+- Build selection paths and `tsconfig` values reject control characters before
+  the build emits line-based Cargo directives.
+- The native analyzer rejects non-finite and negative bitrate hints at the
+  conversion point for every supported `BitRate` representation.
+- Native writeback error reporters contain Rust panics before returning to C++.
+- Resynchronization checks each layout candidate once when its confirmation
+  window completes, keeping search work linear for unconfirmed input. Compaction
+  also remains linear for synchronized input.
+- `Standards` complement results retain defined bits only. Raw argument `Debug`
+  output redacts native addresses, and event-code allocation has a finite bound.
+
+### Deprecated
+
+- `LogCallback`, `PluginCallback`, `tspyNewPySyncReport`,
+  `tspyNewPyAsyncReport`, and `tspyNewPyPluginEventHandler` retain their legacy
+  declarations and are deprecated. Their callback declarations differ from
+  TSDuck's ABI and can cause undefined behavior. Migrate to the `Utf16` callback
+  types and constructors; the legacy declarations retain this risk.
+
+### Compatibility
+
+- The safe bridge, core, and facade keep their 1.0.0 signatures and calling
+  conventions. Rust 1.85 and TSDuck 3.44.x remain supported. Legacy raw callback
+  APIs keep their signatures for source migration and carry the warning above.
+
 ## [1.0.0] - 2026-09-11
 
 Initial stable release of rustduck for TSDuck 3.44.x.

@@ -13,7 +13,7 @@ are handled by the binding, and no raw TSDuck handle is exposed to callers.
 
 ## Status and scope
 
-- **1.0.x** — a safe Rust API over version-matched TSDuck 3.44.x native adapters,
+- **1.1.0** — a safe Rust API over version-matched TSDuck 3.44.x native adapters,
   published as the `rustduck` facade, `rustduck-core`, `rustduck-sys`, and two
   independently usable `rustduck-ext-*` crates.
 - This is a **binding**, not a pure-Rust reimplementation. TSDuck 3.44.x must be
@@ -41,6 +41,10 @@ When TSDuck is not installed under a standard prefix:
 | `TSDUCK_PREFIX`      | TSDuck installation prefix                |
 | `TSDUCK_INCLUDE_DIR` | Directory containing the TSDuck headers   |
 | `TSDUCK_LIBRARY_DIR` | Directory containing the TSDuck libraries |
+
+Build-selection paths and `tsconfig` values reject control characters before
+Cargo directives are emitted. Callback integration tests run against the
+installed TSDuck library.
 
 ## Installation
 
@@ -96,11 +100,21 @@ the matching facade feature, or depend on its package directly.
   threads.
 - To stop a running processor from another thread, clone `abort_token()` and call
   `request()`. Waiting and destruction remain on the creating thread; a `request()`
-  after destruction is a no-op.
+  aborts bound memory queues to wake blocked callbacks and callers. After
+  orderly termination waiting completes, queued output remains available for draining;
+  requests after destruction are no-ops.
 - If `start` fails after reaching TSDuck, the host is `Failed` and cannot be
   reused; construct a new one.
 
 ## Stability and limitations
+
+- `rustduck-sys::bridge::ffi` owners retain their native reports, contexts,
+  and registered handlers through dependent destruction. The raw `tspy*` ABI
+  retains its caller-managed ownership requirements.
+- Legacy raw `LogCallback`, `PluginCallback`, and their constructors are
+  deprecated because their declarations differ from TSDuck's ABI and can cause
+  undefined behavior. Use the `Utf16` callback types and constructors. The safe
+  bridge uses the corrected native callback contracts.
 
 - Only TSDuck 3.44.x is supported. The build validates the header major/minor,
   and the repository ABI integration test validates the linked runtime

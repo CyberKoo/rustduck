@@ -32,6 +32,8 @@ struct State {
     closed: bool,
     aborted: bool,
     dropped_bytes: usize,
+    #[cfg(test)]
+    waiters: usize,
 }
 
 impl PacketQueue {
@@ -45,6 +47,8 @@ impl PacketQueue {
                 closed: false,
                 aborted: false,
                 dropped_bytes: 0,
+                #[cfg(test)]
+                waiters: 0,
             }),
             changed: Condvar::new(),
         }
@@ -255,9 +259,35 @@ impl PacketQueue {
     }
 
     fn wait<'a>(&self, state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
-        self.changed
+        #[cfg(test)]
+        let state = {
+            let mut state = state;
+            state.waiters += 1;
+            self.changed.notify_all();
+            state
+        };
+        let state = self
+            .changed
             .wait(state)
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        #[cfg(test)]
+        let state = {
+            let mut state = state;
+            state.waiters -= 1;
+            state
+        };
+        state
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wait_for_waiter(&self) -> bool {
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(self.lock(), std::time::Duration::from_secs(5), |state| {
+                state.waiters == 0
+            })
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.waiters != 0
     }
 }
 

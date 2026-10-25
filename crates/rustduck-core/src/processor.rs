@@ -1,7 +1,7 @@
 //! Typed, single-threaded `TSProcessor` lifecycle management.
 
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use rustduck_sys::bridge::ffi;
 
@@ -34,30 +34,63 @@ pub enum WaitStatus {
 #[derive(Clone)]
 pub struct AbortToken {
     native: cxx::SharedPtr<ffi::RustDuckProcessorAbortToken>,
+    endpoints: Arc<Mutex<Option<AbortEndpoints>>>,
+}
+
+struct AbortEndpoints {
+    input: Option<Arc<MemoryInput>>,
+    output: Option<Arc<MemoryOutput>>,
 }
 
 // SAFETY: the token's C++ implementation serializes access to its native
 // processor pointer, waits for in-flight requests before deletion, and turns
 // requests after deletion into no-ops. It exposes no owner, wait, or delete
-// operation to the receiving thread.
+// operation to the receiving thread. Rust endpoint access is synchronized by
+// its own mutex, and both endpoint types are Send + Sync.
 unsafe impl Send for AbortToken {}
 
-// SAFETY: `request` is the only operation and the C++ token protects its full
-// state with a mutex, so concurrent immutable Rust references are safe.
+// SAFETY: `request` is the public operation and the C++ token protects its full
+// state with a mutex. The Rust endpoint state also uses a mutex, so concurrent
+// immutable Rust references are safe.
 unsafe impl Sync for AbortToken {}
 
 impl AbortToken {
     /// Requests native processing termination without waiting for it.
     ///
     /// This is idempotent and remains safe while the owner is destroying the
-    /// processor; a request made after deletion is ignored.
+    /// processor; a request made after deletion is ignored. Bound memory queues
+    /// are aborted before the native request, waking blocked callbacks and callers.
     pub fn request(&self) {
+        {
+            // Lock order is endpoint attachment, then queue. Owner cleanup
+            // detaches under this same lock, draining access to its endpoints.
+            // Release this guard before calling native code.
+            let endpoints = self
+                .endpoints
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if let Some(endpoints) = endpoints.as_ref() {
+                if let Some(input) = &endpoints.input {
+                    input.abort();
+                }
+                if let Some(output) = &endpoints.output {
+                    output.abort();
+                }
+            }
+        }
         if let Some(token) = self.native.as_ref() {
             // The C++ token contains native exceptions and a closed token is a
             // documented no-op. This request-only API intentionally has no
             // caller-actionable failure mode.
             let _ = ffi::rustduck_processor_abort_token_request(token);
         }
+    }
+
+    fn detach_endpoints(&self) {
+        self.endpoints
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
     }
 }
 
@@ -74,6 +107,7 @@ pub struct TSProcessor {
     output_binding: Option<MemoryOutputBinding>,
     input: Option<Arc<MemoryInput>>,
     output: Option<Arc<MemoryOutput>>,
+    abort_token: AbortToken,
     native_shutdown_required: bool,
     state: HostState,
 }
@@ -83,11 +117,15 @@ impl TSProcessor {
     pub fn new(report: Rc<Report>) -> Result<Self> {
         let native = ffi::rustduck_processor_new(report.native())
             .map_err(|error| native_exception("TSProcessor::new", error))?;
-        if native.is_null() {
+        let Some(native_ref) = native.as_ref() else {
             return Err(Error::NativeFailure {
                 operation: "TSProcessor::new",
             });
-        }
+        };
+        let abort_token = AbortToken {
+            native: ffi::rustduck_processor_abort_token(native_ref),
+            endpoints: Arc::new(Mutex::new(None)),
+        };
         Ok(Self {
             native,
             report,
@@ -96,6 +134,7 @@ impl TSProcessor {
             output_binding: None,
             input: None,
             output: None,
+            abort_token,
             native_shutdown_required: false,
             state: HostState::Created,
         })
@@ -116,13 +155,7 @@ impl TSProcessor {
     /// The token is request-only: native waiting and destruction remain on the
     /// thread that owns this processor.
     pub fn abort_token(&self) -> AbortToken {
-        AbortToken {
-            native: ffi::rustduck_processor_abort_token(
-                self.native
-                    .as_ref()
-                    .expect("TSProcessor construction rejects null owners"),
-            ),
-        }
+        self.abort_token.clone()
     }
 
     /// Starts native processing with typed plugins and optional memory endpoints.
@@ -162,6 +195,14 @@ impl TSProcessor {
         self.output_binding = output_binding;
         self.input = input;
         self.output = output;
+        *self
+            .abort_token
+            .endpoints
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(AbortEndpoints {
+            input: self.input.as_ref().map(Arc::clone),
+            output: self.output.as_ref().map(Arc::clone),
+        });
 
         self.native_shutdown_required = true;
         if let Err(error) = self.register_memory_handlers() {
@@ -251,6 +292,7 @@ impl TSProcessor {
     }
 
     fn finish_wait(&mut self) {
+        self.abort_token.detach_endpoints();
         self.close_memory_outputs();
         self.native_shutdown_required = false;
         self.state = HostState::Stopped;
@@ -307,6 +349,7 @@ impl TSProcessor {
 
 impl Drop for TSProcessor {
     fn drop(&mut self) {
+        self.abort_token.detach_endpoints();
         if self.native_shutdown_required {
             self.fail_memory_endpoints();
             let _ = ffi::rustduck_processor_abort(self.native.pin_mut());
@@ -320,10 +363,127 @@ impl Drop for TSProcessor {
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroUsize;
+    use std::sync::mpsc;
     use std::thread;
+    use std::time::Duration;
 
     use super::*;
     use crate::{MemoryQueuePolicy, PluginOptions, TS_PACKET_SIZE};
+
+    fn assert_token_wakes_callback(
+        config: ProcessorConfig,
+        wait_for_callback: impl FnOnce() -> bool,
+        rescue: impl FnOnce(),
+    ) {
+        let (token_sender, token_receiver) = mpsc::channel();
+        let (done_sender, done_receiver) = mpsc::channel();
+        let owner = thread::spawn(move || {
+            let mut processor =
+                TSProcessor::new(Report::stderr().expect("report")).expect("processor");
+            token_sender
+                .send(processor.abort_token())
+                .expect("send token");
+            let started = processor.start(&config);
+            if started.is_ok() {
+                processor
+                    .wait_for_termination()
+                    .expect("wait after cancellation");
+            }
+            drop(processor);
+            done_sender.send(()).expect("send owner completion");
+        });
+        let token = token_receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("token");
+        let waiting = wait_for_callback();
+        let requester = thread::spawn(move || token.request());
+        let completed = done_receiver.recv_timeout(Duration::from_secs(2));
+        // Rescue a regressed implementation before joining its native owner.
+        rescue();
+        requester.join().expect("requester join");
+        owner.join().expect("owner join");
+        assert!(waiting, "native callback must reach the queue wait");
+        assert!(
+            completed.is_ok(),
+            "token must wake the blocked native callback"
+        );
+    }
+
+    #[test]
+    fn abort_token_wakes_input_callbacks_during_start_and_processing() {
+        let _lock = crate::host::native_test_lock();
+        for initially_queued in [false, true] {
+            let input = MemoryInput::new(
+                NonZeroUsize::new(TS_PACKET_SIZE).expect("capacity"),
+                MemoryQueuePolicy::Backpressure,
+            )
+            .expect("input");
+            if initially_queued {
+                input.push(&[0x47; TS_PACKET_SIZE]).expect("initial packet");
+            }
+            assert_token_wakes_callback(
+                ProcessorConfig {
+                    initial_input_packets: 1,
+                    max_input_packets: 1,
+                    input: Some(ProcessorInput::Memory(Arc::clone(&input))),
+                    output: Some(ProcessorOutput::Native(PluginOptions::without_arguments(
+                        "drop",
+                    ))),
+                    ..ProcessorConfig::default()
+                },
+                || input.inner.wait_for_waiter(),
+                || input.abort(),
+            );
+        }
+    }
+
+    #[test]
+    fn abort_token_wakes_backpressured_output_callback() {
+        let _lock = crate::host::native_test_lock();
+        let output = MemoryOutput::new(
+            NonZeroUsize::new(TS_PACKET_SIZE).expect("capacity"),
+            MemoryQueuePolicy::Backpressure,
+        )
+        .expect("output");
+        assert_token_wakes_callback(
+            ProcessorConfig {
+                max_output_packets: 1,
+                input: Some(ProcessorInput::Native(PluginOptions::new("null", ["3"]))),
+                output: Some(ProcessorOutput::Memory(Arc::clone(&output))),
+                ..ProcessorConfig::default()
+            },
+            || output.inner.wait_for_waiter(),
+            || output.abort(),
+        );
+    }
+
+    #[test]
+    fn abort_token_preserves_draining_output_after_wait_and_owner_drop() {
+        let _lock = crate::host::native_test_lock();
+        let output = MemoryOutput::new(
+            NonZeroUsize::new(TS_PACKET_SIZE).expect("capacity"),
+            MemoryQueuePolicy::Backpressure,
+        )
+        .expect("output");
+        let mut processor = TSProcessor::new(Report::null().expect("report")).expect("processor");
+        let token = processor.abort_token();
+        processor
+            .start(&ProcessorConfig {
+                input: Some(ProcessorInput::Native(PluginOptions::new("null", ["1"]))),
+                output: Some(ProcessorOutput::Memory(Arc::clone(&output))),
+                ..ProcessorConfig::default()
+            })
+            .expect("start");
+        processor.wait_for_termination().expect("wait");
+        token.request();
+        drop(processor);
+        token.request();
+        assert_eq!(
+            output.recv_shared().expect("drain").expect("packet").len(),
+            TS_PACKET_SIZE
+        );
+        assert_eq!(output.recv_shared().expect("EOF"), None);
+    }
 
     #[test]
     fn rejects_untyped_memory_plugin_before_native_state_changes() {

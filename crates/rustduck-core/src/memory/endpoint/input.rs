@@ -23,9 +23,8 @@ pub struct MemoryInput {
 impl MemoryInput {
     /// Creates a bounded input endpoint with a capacity in complete TS packets.
     pub fn new(capacity_bytes: NonZeroUsize, policy: MemoryQueuePolicy) -> Result<Arc<Self>> {
-        Ok(Arc::new(Self {
-            inner: MemoryInputInner::new(PacketQueue::new(capacity(capacity_bytes)?, policy)),
-        }))
+        let inner = MemoryInputInner::new(PacketQueue::new(capacity(capacity_bytes)?, policy))?;
+        Ok(Arc::new(Self { inner }))
     }
 
     /// Copies a packet-aligned input slice into queue-owned storage.

@@ -1,3 +1,5 @@
+mod build_support;
+
 use std::collections::HashSet;
 use std::env;
 use std::fs;
@@ -46,12 +48,22 @@ struct TsduckHeaderVersion {
     path: PathBuf,
 }
 
+fn env_path(variable: &str) -> Option<PathBuf> {
+    env::var_os(variable).map(|value| {
+        build_support::validate_path(variable, &value).unwrap_or_else(|error| panic!("{error}"))
+    })
+}
+
 fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
     let output = Command::new(program).args(args).output().ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let value = stdout.trim();
+    let operation = format!("{program} {}", args.join(" "));
+    build_support::validate_flag(&operation, value).unwrap_or_else(|error| panic!("{error}"));
+    Some(value.to_owned())
 }
 
 fn parse_include_dirs(flags: &str) -> Vec<PathBuf> {
@@ -74,12 +86,11 @@ fn parse_include_dirs(flags: &str) -> Vec<PathBuf> {
 
 fn include_dirs(tsconfig_cflags: Option<&str>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(path) = env::var_os("TSDUCK_INCLUDE_DIR") {
-        let path = PathBuf::from(path);
+    if let Some(path) = env_path("TSDUCK_INCLUDE_DIR") {
         dirs.extend([path.clone(), path.join("tsduck"), path.join("tscore")]);
     }
-    if let Some(prefix) = env::var_os("TSDUCK_PREFIX") {
-        let include = PathBuf::from(prefix).join("include");
+    if let Some(prefix) = env_path("TSDUCK_PREFIX") {
+        let include = prefix.join("include");
         dirs.extend([
             include.clone(),
             include.join("tsduck"),
@@ -287,26 +298,34 @@ fn collect_native_files(
 }
 
 fn link_tsduck() {
-    if let Some(library_dir) = env::var_os("TSDUCK_LIBRARY_DIR") {
-        let path = PathBuf::from(library_dir);
-        println!("cargo:rustc-link-search=native={}", path.display());
-        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", path.display());
+    if let Some(path) = env_path("TSDUCK_LIBRARY_DIR") {
+        println!("{}", build_support::link_search(&path));
+        println!("{}", build_support::rpath(&path));
     } else if let Some(path) = command_stdout("tsconfig", &["--lib"]) {
-        let path = path.trim();
-        if Path::new(path).is_dir() {
-            println!("cargo:rustc-link-search=native={path}");
-            println!("cargo:rustc-link-arg=-Wl,-rpath,{path}");
+        let path =
+            build_support::validate_path("tsconfig --lib", std::ffi::OsStr::new(path.as_str()))
+                .unwrap_or_else(|error| panic!("{error}"));
+        if path.is_dir() {
+            println!("{}", build_support::link_search(&path));
+            println!("{}", build_support::rpath(&path));
         }
     }
     if let Some(flags) = command_stdout("tsconfig", &["--libs"]) {
         for flag in flags.split_whitespace() {
             if let Some(library) = flag.strip_prefix("-l") {
                 if !library.is_empty() {
+                    build_support::validate_flag("tsconfig --libs -l", library)
+                        .unwrap_or_else(|error| panic!("{error}"));
                     println!("cargo:rustc-link-lib=dylib={library}");
                 }
             } else if let Some(path) = flag.strip_prefix("-L") {
                 if !path.is_empty() {
-                    println!("cargo:rustc-link-search=native={path}");
+                    let path = build_support::validate_path(
+                        "tsconfig --libs -L",
+                        std::ffi::OsStr::new(path),
+                    )
+                    .unwrap_or_else(|error| panic!("{error}"));
+                    println!("{}", build_support::link_search(&path));
                 }
             } else if flag == "-pthread" {
                 println!("cargo:rustc-link-arg=-pthread");
@@ -353,6 +372,7 @@ fn main() {
     native.compile("rustduck_bridge");
 
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=build_support.rs");
     println!("cargo:rerun-if-changed=src/bridge.rs");
     for source in NATIVE_SOURCES {
         println!("cargo:rerun-if-changed={source}");

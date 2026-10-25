@@ -1,6 +1,6 @@
 [package]
 name = "rustduck-ext-resync"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Bounded pure Rust MPEG transport-stream resynchronization for rustduck extensions"
@@ -12,7 +12,10 @@ keywords = ["mpeg", "transport-stream", "resync"]
 categories = ["multimedia"]
 
 [dependencies]
-rustduck-ext-transport-stream = { version = "=1.0.0", path = "../transport-stream" }
+rustduck-ext-transport-stream = { version = "=1.1.0", path = "../transport-stream" }
 
 [lib]
 path = "src/lib.rs"
+
+[lints.rust]
+unsafe_code = "deny"

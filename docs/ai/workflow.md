@@ -86,7 +86,8 @@ cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-targets
 cargo test --workspace --doc
-cargo doc --workspace --no-deps
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+cargo +1.85.0 check --workspace --all-targets --locked
 git diff --check
 ```
 

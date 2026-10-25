@@ -6,36 +6,49 @@
 
 #include <memory>
 #include <stdexcept>
+#include <utility>
 
 #include <tsDuckContext.h>
 
-RustDuckDuckContext::RustDuckDuckContext(void *context) noexcept : context_(context) {}
+RustDuckDuckContext::RustDuckDuckContext(std::shared_ptr<void> context) noexcept
+    : context_(std::move(context)) {}
 
-RustDuckDuckContext::~RustDuckDuckContext() noexcept { tspyDeleteDuckContext(context_); }
+RustDuckDuckContext::~RustDuckDuckContext() noexcept = default;
 
-void *RustDuckDuckContext::raw() const noexcept { return context_; }
+void *RustDuckDuckContext::raw() const noexcept { return context_.get(); }
+
+std::shared_ptr<void> RustDuckDuckContext::retain() const noexcept {
+  return context_;
+}
 
 ts::DuckContext &RustDuckDuckContext::native() const {
   if (context_ == nullptr) {
     throw std::runtime_error("native context is null");
   }
-  return *static_cast<ts::DuckContext *>(context_);
+  return *static_cast<ts::DuckContext *>(context_.get());
 }
 
 std::unique_ptr<RustDuckDuckContext>
 rustduck_context_new(const RustDuckReport &report) {
   rustduck_test_maybe_fail(RustDuckFailurePoint::ContextConstruct);
-  void *context = tspyNewDuckContext(report.raw());
-  if (context == nullptr) {
+  auto context =
+      std::shared_ptr<void>(tspyNewDuckContext(report.raw()),
+                            [report = report.retain()](void *pointer) {
+                              if (pointer != nullptr) {
+                                tspyDeleteDuckContext(pointer);
+                              }
+                            });
+  if (!context) {
     throw std::runtime_error("native context construction failed");
   }
-  return std::make_unique<RustDuckDuckContext>(context);
+  return std::make_unique<RustDuckDuckContext>(std::move(context));
 }
 
 bool rustduck_context_set_default_charset(
     RustDuckDuckContext &context, rust::Slice<const std::uint8_t> charset) {
-  return tspyDuckContextSetDefaultCharset(
-      context.raw(), rustduck::utf16_data(charset), rustduck::utf16_size(charset));
+  return tspyDuckContextSetDefaultCharset(context.raw(),
+                                          rustduck::utf16_data(charset),
+                                          rustduck::utf16_size(charset));
 }
 
 void rustduck_context_set_default_cas_id(RustDuckDuckContext &context,
@@ -67,8 +80,8 @@ void rustduck_context_set_time_reference_offset(RustDuckDuckContext &context,
   tspyDuckContextSetTimeReferenceOffset(context.raw(), offset_millis);
 }
 
-bool rustduck_context_set_time_reference(
-    RustDuckDuckContext &context, rust::Slice<const std::uint8_t> name) {
-  return tspyDuckContextSetTimeReference(context.raw(), rustduck::utf16_data(name),
-                                         rustduck::utf16_size(name));
+bool rustduck_context_set_time_reference(RustDuckDuckContext &context,
+                                         rust::Slice<const std::uint8_t> name) {
+  return tspyDuckContextSetTimeReference(
+      context.raw(), rustduck::utf16_data(name), rustduck::utf16_size(name));
 }

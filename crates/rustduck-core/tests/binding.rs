@@ -1,7 +1,6 @@
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use std::num::NonZeroUsize;
@@ -326,8 +325,6 @@ fn processor_memory_endpoints_run_to_orderly_eof() {
     input.close();
 
     let mut processor = TSProcessor::new(report).expect("processor");
-    let token = processor.abort_token();
-    let requester = thread::spawn(move || token.request());
     processor
         .start(&ProcessorConfig {
             input: Some(ProcessorInput::Memory(Arc::clone(&input))),
@@ -335,7 +332,6 @@ fn processor_memory_endpoints_run_to_orderly_eof() {
             ..ProcessorConfig::default()
         })
         .expect("start");
-    requester.join().expect("abort request");
     let received = output.recv();
     let packet = received.unwrap_or_else(|error| {
         panic!(

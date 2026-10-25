@@ -13,19 +13,25 @@
 #include <stdint.h>
 
 #ifdef __cplusplus
-extern "C" {
+typedef char16_t tspy_uchar;
+#else
+typedef uint16_t tspy_uchar;
 #endif
 
-typedef void (*tspy_log_callback)(int severity, const uint8_t *message,
-                                  size_t size);
+typedef void *(*tspy_log_callback)(int severity, const tspy_uchar *message,
+                                   size_t size);
 typedef bool (*tspy_plugin_callback)(uint32_t event_code,
-                                     const uint8_t *plugin_name,
+                                     const tspy_uchar *plugin_name,
                                      size_t plugin_name_size,
                                      size_t plugin_index, size_t plugin_count,
                                      size_t bitrate, size_t plugin_packets,
                                      size_t total_packets, const uint8_t *data,
                                      size_t data_size, size_t data_max_size,
                                      bool data_read_only, void *event_data);
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 typedef struct tspyTSProcessorArgs {
   long ignore_joint_termination;

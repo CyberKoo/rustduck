@@ -3,6 +3,16 @@
 //! Every `Result`-returning operation includes the native exception membrane
 //! from `native/exception_boundary.h`; standard and unknown C++ exceptions are
 //! contained before control returns to Rust.
+//!
+//! CXX generates safe Rust functions for these declarations. Each native
+//! adapter validates caller-controlled inputs and reports violations through
+//! its result membrane. A declaration uses `unsafe fn` when its adapter cannot
+//! establish that contract. The raw C ABI leaves caller obligations explicit.
+//!
+//! Native owners retain their reports, contexts, and registered handlers.
+//! Dependent allocations stay alive through native destruction, including when
+//! an upstream bridge handle is dropped first. The raw C ABI in [`crate::raw`]
+//! keeps its caller-managed ownership contract.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
@@ -22,6 +32,8 @@ static REPORT_CALLBACK_DISPATCHER: OnceLock<ReportCallbackDispatcher> = OnceLock
 ///
 /// The safe facade always supplies the same function; a mismatched second
 /// installation is rejected rather than silently changing callback routing.
+/// `error_reporter` runs on a native callback thread. Its panics are contained
+/// before control returns to native code.
 pub fn install_memory_callback_dispatcher(
     dispatcher: MemoryCallbackDispatcher,
     error_reporter: MemoryCallbackErrorReporter,
@@ -49,9 +61,10 @@ pub fn install_report_callback_dispatcher(dispatcher: ReportCallbackDispatcher) 
 }
 
 fn rustduck_memory_callback_writeback_failure(event_code: u32) {
-    if let Some(reporter) = MEMORY_CALLBACK_ERROR_REPORTER.get() {
-        reporter(event_code);
-    }
+    let Some(reporter) = MEMORY_CALLBACK_ERROR_REPORTER.get() else {
+        return;
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| reporter(event_code)));
 }
 
 fn rustduck_memory_callback(

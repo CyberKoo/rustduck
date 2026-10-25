@@ -12,9 +12,10 @@ public:
   RustDuckMemoryHandler &operator=(const RustDuckMemoryHandler &) = delete;
 
   void *raw() const noexcept;
+  std::shared_ptr<void> retain() const noexcept;
 
 private:
-  void *handler_;
+  std::shared_ptr<void> handler_;
 };
 
 std::unique_ptr<RustDuckMemoryHandler> rustduck_memory_handler_new();

@@ -36,7 +36,8 @@ receive an explicit breaking migration.
   under normal dependencies.
 - Treat `TSDUCK_PREFIX`, `TSDUCK_INCLUDE_DIR`, and `TSDUCK_LIBRARY_DIR` as
   untrusted installation selectors. Validate their paths and the selected
-  TSDuck version before native compilation or linking.
+  TSDuck version before native compilation or linking. Verify callbacks through
+  integration tests against the installed TSDuck library.
 - Supply credentials, private keys, and production endpoints through approved
   runtime configuration. Source, fixtures, logs, and errors contain
   distributable data and safe identifiers.

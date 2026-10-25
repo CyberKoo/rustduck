@@ -7,6 +7,22 @@ use crate::config::{ConfigError, RecordResyncConfig, ResyncConfig, ResyncError};
 use crate::layout::RecordLayout;
 
 const SYNC_BYTE: u8 = 0x47;
+const DETECTED: [DecoderLayout; 3] = [
+    DecoderLayout::Standard(PacketLayout::Ts188),
+    DecoderLayout::Standard(PacketLayout::M2ts192),
+    DecoderLayout::Standard(PacketLayout::Rs204),
+];
+
+#[derive(Clone, Copy, Debug, Default)]
+struct CandidateSearch {
+    next_start: usize,
+    confirmed: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct LayoutSearch {
+    candidates: [CandidateSearch; DETECTED.len()],
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DecoderLayout {
@@ -44,6 +60,11 @@ pub struct ResyncDecoder {
     start: usize,
     detected_layout: Option<DecoderLayout>,
     stalled: bool,
+    search: LayoutSearch,
+    #[cfg(test)]
+    compacted_bytes: usize,
+    #[cfg(test)]
+    confirmation_checks: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -117,6 +138,11 @@ impl ResyncDecoder {
             start: 0,
             detected_layout: None,
             stalled: false,
+            search: LayoutSearch::default(),
+            #[cfg(test)]
+            compacted_bytes: 0,
+            #[cfg(test)]
+            confirmation_checks: 0,
         })
     }
 
@@ -167,6 +193,11 @@ impl ResyncDecoder {
         self.start = 0;
         self.detected_layout = None;
         self.stalled = false;
+        self.reset_search();
+    }
+
+    fn reset_search(&mut self) {
+        self.search = LayoutSearch::default();
     }
 
     /// Returns the currently confirmed standard layout, if any.
@@ -203,12 +234,14 @@ impl ResyncDecoder {
 
     fn decode(&mut self, output: &mut Vec<u8>) -> Result<(), ResyncError> {
         loop {
-            let layout = match self.detected_layout {
+            let detected = self.detected_layout;
+            let layout = match detected {
                 Some(layout) => layout,
                 None => match self.find_layout() {
                     Some((start, layout)) => {
                         self.start += start;
                         self.detected_layout = Some(layout);
+                        self.reset_search();
                         layout
                     }
                     None => return Ok(()),
@@ -236,6 +269,7 @@ impl ResyncDecoder {
                 }
                 self.start += 1;
                 self.detected_layout = None;
+                self.reset_search();
                 continue;
             }
             if self.keep_record_size {
@@ -247,45 +281,66 @@ impl ResyncDecoder {
                 );
             }
             self.start += record_size;
-            self.compact();
         }
     }
 
-    fn find_layout(&self) -> Option<(usize, DecoderLayout)> {
-        const DETECTED: [DecoderLayout; 3] = [
-            DecoderLayout::Standard(PacketLayout::Ts188),
-            DecoderLayout::Standard(PacketLayout::M2ts192),
-            DecoderLayout::Standard(PacketLayout::Rs204),
-        ];
+    fn candidate_count(&self) -> usize {
+        match self.layouts {
+            LayoutSelection::Detect => DETECTED.len(),
+            LayoutSelection::Standard(_) | LayoutSelection::Record(_) => 1,
+        }
+    }
+
+    fn candidate_layout(&self, index: usize) -> DecoderLayout {
+        match self.layouts {
+            LayoutSelection::Detect => DETECTED[index],
+            LayoutSelection::Standard(layout) => DecoderLayout::Standard(layout),
+            LayoutSelection::Record(layout) => DecoderLayout::Record(layout),
+        }
+    }
+
+    fn find_layout(&mut self) -> Option<(usize, DecoderLayout)> {
         let bytes = &self.buffer[self.start..];
-        for start in 0..bytes.len() {
-            match self.layouts {
-                LayoutSelection::Detect => {
-                    for layout in DETECTED {
-                        if confirms_layout(bytes, start, layout) {
-                            return Some((start, layout));
-                        }
+        let count = self.candidate_count();
+        for index in 0..count {
+            let layout = self.candidate_layout(index);
+            let confirmation = layout.layout().confirmation_bytes();
+            let mut candidate = self.search.candidates[index];
+            if candidate.confirmed.is_none() {
+                while bytes.len().saturating_sub(candidate.next_start) >= confirmation {
+                    #[cfg(test)]
+                    {
+                        self.confirmation_checks += 1;
                     }
-                }
-                LayoutSelection::Standard(layout) => {
-                    let layout = DecoderLayout::Standard(layout);
-                    if confirms_layout(bytes, start, layout) {
-                        return Some((start, layout));
+                    if confirms_layout(bytes, candidate.next_start, layout) {
+                        candidate.confirmed = Some(candidate.next_start);
+                        break;
                     }
-                }
-                LayoutSelection::Record(layout) => {
-                    let layout = DecoderLayout::Record(layout);
-                    if confirms_layout(bytes, start, layout) {
-                        return Some((start, layout));
-                    }
+                    candidate.next_start += 1;
                 }
             }
+            self.search.candidates[index] = candidate;
         }
-        None
+
+        let mut best: Option<(usize, usize)> = None;
+        for index in 0..count {
+            let Some(start) = self.search.candidates[index].confirmed else {
+                continue;
+            };
+            match best {
+                Some((best_start, _)) if best_start <= start => {}
+                _ => best = Some((start, index)),
+            }
+        }
+        best.map(|(start, index)| (start, self.candidate_layout(index)))
     }
 
     fn compact(&mut self) {
         if self.start != 0 {
+            #[cfg(test)]
+            {
+                self.compacted_bytes += self.buffered_len();
+            }
             self.buffer.drain(..self.start);
             self.start = 0;
         }
@@ -303,6 +358,57 @@ fn confirms_layout(bytes: &[u8], start: usize, layout: DecoderLayout) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_chunks_bound_compaction_work_and_preserve_packets() {
+        for (record_size, header_size) in [(188, 0), (192, 4), (204, 0), (208, 4)] {
+            let config = RecordResyncConfig::new(record_size, header_size).expect("config");
+            let input = (0..2048)
+                .flat_map(|index| record(config.layout(), (index % 16) as u8))
+                .collect::<Vec<_>>();
+            let expected = input
+                .chunks_exact(record_size)
+                .flat_map(|record| {
+                    record[header_size..header_size + TS_PACKET_SIZE]
+                        .iter()
+                        .copied()
+                })
+                .collect::<Vec<_>>();
+            let mut decoder = ResyncDecoder::new_record(config).expect("decoder");
+            let mut output = Vec::new();
+            decoder
+                .push(&input, &mut output)
+                .expect("decode large chunk");
+            decoder.finish(&mut output).expect("finish");
+            assert_eq!(output, expected);
+            assert!(
+                decoder.compacted_bytes <= input.len(),
+                "compaction must move at most one input length"
+            );
+        }
+    }
+
+    #[test]
+    fn long_unconfirmed_input_checks_each_candidate_once() {
+        let input = vec![0; 2048];
+        let mut decoder = ResyncDecoder::new(ResyncConfig::default()).expect("decoder");
+        let mut output = Vec::new();
+
+        for byte in &input {
+            decoder
+                .push(std::slice::from_ref(byte), &mut output)
+                .expect("decode byte");
+        }
+
+        assert!(output.is_empty());
+        assert_eq!(decoder.detected_layout(), None);
+        assert!(
+            decoder.confirmation_checks <= 3 * input.len(),
+            "candidate checks {} exceeded the linear bound for {} input bytes",
+            decoder.confirmation_checks,
+            input.len()
+        );
+    }
 
     fn record(layout: RecordLayout, counter: u8) -> Vec<u8> {
         let mut bytes = vec![0xFF; layout.record_size()];
@@ -485,5 +591,177 @@ mod tests {
                 actual,
             }) if actual_minimum == minimum && actual == minimum - 1
         ));
+    }
+
+    #[test]
+    fn custom_confirmation_resumes_pending_search_after_partial_window() {
+        let config = RecordResyncConfig::new(4096, 0).expect("config");
+        let layout = config.layout();
+        let confirmation = layout.confirmation_bytes();
+        let mut input = vec![0xAA; 7];
+        input.extend(stream(layout, 0..5));
+        let split = 7 + confirmation - 1;
+        let mut decoder = ResyncDecoder::new_record(config).expect("decoder");
+        let mut output = Vec::new();
+
+        for chunk in input[..split].chunks(512) {
+            decoder.push(chunk, &mut output).expect("partial chunk");
+        }
+        assert!(output.is_empty());
+        assert_eq!(decoder.detected_layout(), None);
+
+        decoder
+            .push(&input[split..], &mut output)
+            .expect("complete window");
+        assert_eq!(decoder.detected_layout(), None);
+        assert_eq!(output.len(), 5 * TS_PACKET_SIZE);
+        assert_eq!(
+            decoder.confirmation_checks, 8,
+            "search must resume at the pending offset without revisiting earlier bytes"
+        );
+    }
+
+    #[test]
+    fn pending_candidate_waits_for_its_confirmation_window() {
+        let mut input = vec![0; 581];
+        for offset in [4, 196, 388, 580] {
+            input[offset] = SYNC_BYTE;
+        }
+        let mut decoder = ResyncDecoder::new(ResyncConfig::default()).expect("decoder");
+        let mut output = Vec::new();
+
+        decoder.push(&input[..565], &mut output).expect("partial");
+        assert_eq!(decoder.detected_layout(), None);
+        assert!(output.is_empty());
+
+        decoder.push(&input[565..], &mut output).expect("complete");
+        assert_eq!(decoder.detected_layout(), Some(PacketLayout::M2ts192));
+        assert_eq!(output.len(), 3 * TS_PACKET_SIZE);
+    }
+
+    #[test]
+    fn later_confirmation_wins_while_an_earlier_larger_layout_is_pending() {
+        let mut input = vec![0; 570];
+        for offset in [1, 189, 377, 565] {
+            input[offset] = SYNC_BYTE;
+        }
+        let mut decoder = ResyncDecoder::new(ResyncConfig::default()).expect("decoder");
+        let mut output = Vec::new();
+
+        decoder.push(&input, &mut output).expect("decode");
+        assert_eq!(decoder.detected_layout(), Some(PacketLayout::Ts188));
+        assert_eq!(output.len(), 3 * TS_PACKET_SIZE);
+    }
+
+    #[test]
+    fn detect_order_prefers_the_first_layout_at_equal_offsets() {
+        let input = vec![SYNC_BYTE; 613];
+        let mut decoder = ResyncDecoder::new(ResyncConfig::default()).expect("decoder");
+        let mut output = Vec::new();
+
+        decoder.push(&input, &mut output).expect("decode");
+        assert_eq!(decoder.detected_layout(), Some(PacketLayout::Ts188));
+        assert_eq!(output.len(), 3 * TS_PACKET_SIZE);
+    }
+
+    #[test]
+    fn stall_then_reset_clears_pending_search_and_recovers() {
+        let layout = RecordLayout::new(4096, 0).expect("layout");
+        let minimum = layout.confirmation_bytes();
+        let config = RecordResyncConfig {
+            max_buffer_size: minimum,
+            ..RecordResyncConfig::new(4096, 0).expect("config")
+        };
+        let mut decoder = ResyncDecoder::new_record(config).expect("decoder");
+        let mut output = Vec::new();
+
+        assert_eq!(
+            decoder.push(&vec![0; minimum * 2], &mut output),
+            Err(ResyncError::Stalled {
+                max_buffer_size: minimum,
+            })
+        );
+        assert!(decoder.is_stalled());
+        assert_eq!(decoder.buffered_len(), minimum);
+        assert!(output.is_empty());
+
+        decoder.reset();
+        assert!(!decoder.is_stalled());
+        assert_eq!(decoder.buffered_len(), 0);
+
+        decoder
+            .push(&stream(layout, 0..4), &mut output)
+            .expect("recover");
+        assert_eq!(output.len(), 4 * TS_PACKET_SIZE);
+    }
+
+    #[test]
+    fn incremental_search_matches_full_scan_reference_for_every_prefix() {
+        let selections = [
+            LayoutSelection::Detect,
+            LayoutSelection::Standard(PacketLayout::Ts188),
+            LayoutSelection::Standard(PacketLayout::M2ts192),
+            LayoutSelection::Standard(PacketLayout::Rs204),
+            LayoutSelection::Record(RecordLayout::new(208, 4).expect("layout")),
+        ];
+        for input in search_inputs() {
+            for layouts in selections {
+                let mut decoder =
+                    ResyncDecoder::from_parts(layouts, 1 << 20, false, false).expect("decoder");
+                for end in 0..=input.len() {
+                    decoder.buffer.clear();
+                    decoder.buffer.extend_from_slice(&input[..end]);
+                    decoder.start = 0;
+                    let actual = decoder.find_layout();
+                    assert_eq!(
+                        actual,
+                        reference_find_layout(&input[..end], layouts),
+                        "prefix {end} of {} bytes with {layouts:?}",
+                        input.len()
+                    );
+                    if actual.is_some() {
+                        decoder.reset_search();
+                    }
+                }
+            }
+        }
+    }
+
+    fn reference_find_layout(
+        bytes: &[u8],
+        layouts: LayoutSelection,
+    ) -> Option<(usize, DecoderLayout)> {
+        for start in 0..bytes.len() {
+            match layouts {
+                LayoutSelection::Detect => {
+                    for layout in DETECTED {
+                        if confirms_layout(bytes, start, layout) {
+                            return Some((start, layout));
+                        }
+                    }
+                }
+                LayoutSelection::Standard(layout) => {
+                    let layout = DecoderLayout::Standard(layout);
+                    if confirms_layout(bytes, start, layout) {
+                        return Some((start, layout));
+                    }
+                }
+                LayoutSelection::Record(layout) => {
+                    let layout = DecoderLayout::Record(layout);
+                    if confirms_layout(bytes, start, layout) {
+                        return Some((start, layout));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn search_inputs() -> Vec<Vec<u8>> {
+        let custom = RecordLayout::new(208, 4).expect("layout");
+        let mut mixed = vec![0xAA; 13];
+        mixed.extend(stream(custom, 0..4));
+        mixed.extend([0; 37]);
+        vec![vec![0; 780], vec![SYNC_BYTE; 780], mixed]
     }
 }

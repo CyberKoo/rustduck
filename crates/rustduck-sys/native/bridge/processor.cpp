@@ -1,7 +1,7 @@
 #include "rustduck-sys/native/bridge/processor.h"
 
-#include "rustduck-sys/native/tspy.h"
 #include "rustduck-sys/native/bridge/test_hooks.h"
+#include "rustduck-sys/native/tspy.h"
 #include "rustduck-sys/src/bridge.rs.h"
 
 #include <condition_variable>
@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <utility>
 
 #include <tsTSProcessor.h>
 
@@ -17,7 +18,8 @@ namespace {
 long checked_long(std::int64_t value) {
   if (value < std::numeric_limits<long>::min() ||
       value > std::numeric_limits<long>::max()) {
-    throw std::invalid_argument("processor numeric option is outside native long range");
+    throw std::invalid_argument(
+        "processor numeric option is outside native long range");
   }
   return static_cast<long>(value);
 }
@@ -30,7 +32,8 @@ const std::uint8_t *buffer_data(const rust::Vec<std::uint8_t> &buffer) {
 
 class RustDuckProcessorAbortToken final {
 public:
-  explicit RustDuckProcessorAbortToken(void *processor) noexcept : processor_(processor) {}
+  explicit RustDuckProcessorAbortToken(void *processor) noexcept
+      : processor_(processor) {}
 
   void request() const noexcept {
     void *processor = nullptr;
@@ -67,40 +70,51 @@ private:
   bool closed_ = false;
 };
 
-RustDuckTSProcessor::RustDuckTSProcessor(void *processor) noexcept
-    : processor_(processor),
-      abort_token_(std::make_shared<RustDuckProcessorAbortToken>(processor)) {}
+RustDuckTSProcessor::RustDuckTSProcessor(std::shared_ptr<void> processor)
+    : processor_(std::move(processor)),
+      abort_token_(
+          std::make_shared<RustDuckProcessorAbortToken>(processor_.get())) {}
 
-RustDuckTSProcessor::~RustDuckTSProcessor() noexcept {
-  abort_token_->close();
-  tspyDeleteTSProcessor(processor_);
+RustDuckTSProcessor::~RustDuckTSProcessor() noexcept { abort_token_->close(); }
+
+void *RustDuckTSProcessor::raw() const noexcept { return processor_.get(); }
+
+void RustDuckTSProcessor::retain_handler(const RustDuckMemoryHandler &handler) {
+  handlers_.push_back(handler.retain());
 }
-
-void *RustDuckTSProcessor::raw() const noexcept { return processor_; }
 
 const std::shared_ptr<RustDuckProcessorAbortToken> &
 RustDuckTSProcessor::abort_token() const noexcept {
   return abort_token_;
 }
 
-std::unique_ptr<RustDuckTSProcessor> rustduck_processor_new(const RustDuckReport &report) {
+std::unique_ptr<RustDuckTSProcessor>
+rustduck_processor_new(const RustDuckReport &report) {
   rustduck_test_maybe_fail(RustDuckFailurePoint::ProcessorConstruct);
-  void *processor = tspyNewTSProcessor(report.raw());
-  if (processor == nullptr) {
+  auto processor =
+      std::shared_ptr<void>(tspyNewTSProcessor(report.raw()),
+                            [report = report.retain()](void *pointer) {
+                              if (pointer != nullptr) {
+                                tspyDeleteTSProcessor(pointer);
+                              }
+                            });
+  if (!processor) {
     throw std::runtime_error("native processor construction failed");
   }
-  return std::make_unique<RustDuckTSProcessor>(processor);
+  return std::make_unique<RustDuckTSProcessor>(std::move(processor));
 }
 
 void rustduck_processor_register_input(RustDuckTSProcessor &processor,
                                        const RustDuckMemoryHandler &handler) {
   rustduck_test_maybe_fail(RustDuckFailurePoint::ProcessorRegisterHandler);
+  processor.retain_handler(handler);
   tspyPluginEventHandlerRegisterInput(processor.raw(), handler.raw());
 }
 
 void rustduck_processor_register_output(RustDuckTSProcessor &processor,
                                         const RustDuckMemoryHandler &handler) {
   rustduck_test_maybe_fail(RustDuckFailurePoint::ProcessorRegisterHandler);
+  processor.retain_handler(handler);
   tspyPluginEventHandlerRegisterOutput(processor.raw(), handler.raw());
 }
 
@@ -108,7 +122,8 @@ bool rustduck_processor_start(RustDuckTSProcessor &processor,
                               const RustDuckProcessorConfig &config) {
   rustduck_test_maybe_fail(RustDuckFailurePoint::ProcessorStart);
   if (config.plugins.size() % sizeof(std::uint16_t) != 0) {
-    throw std::invalid_argument("processor plugin buffer is not UTF-16 aligned");
+    throw std::invalid_argument(
+        "processor plugin buffer is not UTF-16 aligned");
   }
   const tspyTSProcessorArgs args{
       checked_long(config.ignore_joint_termination),
@@ -148,6 +163,7 @@ rustduck_processor_abort_token(const RustDuckTSProcessor &processor) {
   return processor.abort_token();
 }
 
-void rustduck_processor_abort_token_request(const RustDuckProcessorAbortToken &token) {
+void rustduck_processor_abort_token_request(
+    const RustDuckProcessorAbortToken &token) {
   token.request();
 }

@@ -106,13 +106,11 @@ impl SectionFile {
 
     /// Saves binary sections to a filesystem path.
     pub fn save_binary(&self, path: &Path) -> Result<()> {
-        let path = native_path(path)?;
-        ffi::rustduck_section_file_save_binary(self.native(), &path)
-            .map_err(|error| native_exception("SectionFile::save_binary", error))?
-            .then_some(())
-            .ok_or(Error::NativeFailure {
-                operation: "SectionFile::save_binary",
-            })
+        self.save_path(
+            path,
+            "SectionFile::save_binary",
+            ffi::rustduck_section_file_save_binary,
+        )
     }
 
     /// Loads XML from a file path or inline XML document accepted by TSDuck.

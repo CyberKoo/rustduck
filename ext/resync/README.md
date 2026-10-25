@@ -6,7 +6,9 @@ depends only on [`rustduck-ext-transport-stream`](https://docs.rs/rustduck-ext-t
 
 It recognizes standard 188-byte TS packets, 192-byte M2TS records, 204-byte
 Reed-Solomon records, or a validated arbitrary record layout, then emits
-normalized 188-byte packets.
+normalized 188-byte packets. Layout candidates are checked once when their
+confirmation windows complete, keeping unconfirmed search work linear in the
+number of examined bytes.
 
 ## API
 

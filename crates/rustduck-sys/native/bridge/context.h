@@ -13,17 +13,18 @@ class RustDuckReport;
 
 class RustDuckDuckContext final {
 public:
-  explicit RustDuckDuckContext(void *context) noexcept;
+  explicit RustDuckDuckContext(std::shared_ptr<void> context) noexcept;
   ~RustDuckDuckContext() noexcept;
 
   RustDuckDuckContext(const RustDuckDuckContext &) = delete;
   RustDuckDuckContext &operator=(const RustDuckDuckContext &) = delete;
 
   void *raw() const noexcept;
+  std::shared_ptr<void> retain() const noexcept;
   ts::DuckContext &native() const;
 
 private:
-  void *context_;
+  std::shared_ptr<void> context_;
 };
 
 std::unique_ptr<RustDuckDuckContext>
@@ -41,7 +42,7 @@ void rustduck_context_reset_standards(RustDuckDuckContext &context,
                                       std::uint32_t standards);
 void rustduck_context_set_time_reference_offset(RustDuckDuckContext &context,
                                                 std::int64_t offset_millis);
-bool rustduck_context_set_time_reference(
-    RustDuckDuckContext &context, rust::Slice<const std::uint8_t> name);
+bool rustduck_context_set_time_reference(RustDuckDuckContext &context,
+                                         rust::Slice<const std::uint8_t> name);
 
 #endif

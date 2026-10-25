@@ -1,17 +1,19 @@
 #include "rustduck-sys/native/bridge/section_file.h"
 
 #include "rustduck-sys/native/bridge/context.h"
-#include "rustduck-sys/native/tspy.h"
 #include "rustduck-sys/native/bridge/test_hooks.h"
+#include "rustduck-sys/native/tspy.h"
 
 #include <memory>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace {
 
 rust::Vec<std::uint8_t> serialize(const RustDuckSectionFile &section_file,
-                                  std::size_t (*call)(void *, std::uint8_t *, std::size_t *)) {
+                                  std::size_t (*call)(void *, std::uint8_t *,
+                                                      std::size_t *)) {
   rustduck_test_maybe_fail(RustDuckFailurePoint::SectionFileSerialize);
   std::vector<std::uint8_t> buffer(2048);
   for (;;) {
@@ -35,38 +37,46 @@ rust::Vec<std::uint8_t> serialize(const RustDuckSectionFile &section_file,
 
 } // namespace
 
-RustDuckSectionFile::RustDuckSectionFile(void *section_file) noexcept
-    : section_file_(section_file) {}
+RustDuckSectionFile::RustDuckSectionFile(
+    std::shared_ptr<void> section_file) noexcept
+    : section_file_(std::move(section_file)) {}
 
-RustDuckSectionFile::~RustDuckSectionFile() noexcept {
-  tspyDeleteSectionFile(section_file_);
-}
+RustDuckSectionFile::~RustDuckSectionFile() noexcept = default;
 
-void *RustDuckSectionFile::raw() const noexcept { return section_file_; }
+void *RustDuckSectionFile::raw() const noexcept { return section_file_.get(); }
 
 std::unique_ptr<RustDuckSectionFile>
 rustduck_section_file_new(const RustDuckDuckContext &context) {
   rustduck_test_maybe_fail(RustDuckFailurePoint::SectionFileConstruct);
-  void *section_file = tspyNewSectionFile(context.raw());
-  if (section_file == nullptr) {
+  auto section_file =
+      std::shared_ptr<void>(tspyNewSectionFile(context.raw()),
+                            [context = context.retain()](void *pointer) {
+                              if (pointer != nullptr) {
+                                tspyDeleteSectionFile(pointer);
+                              }
+                            });
+  if (!section_file) {
     throw std::runtime_error("native section file construction failed");
   }
-  return std::make_unique<RustDuckSectionFile>(section_file);
+  return std::make_unique<RustDuckSectionFile>(std::move(section_file));
 }
 
 void rustduck_section_file_clear(RustDuckSectionFile &section_file) {
   tspySectionFileClear(section_file.raw());
 }
 
-std::size_t rustduck_section_file_binary_size(const RustDuckSectionFile &section_file) {
+std::size_t
+rustduck_section_file_binary_size(const RustDuckSectionFile &section_file) {
   return tspySectionFileBinarySize(section_file.raw());
 }
 
-std::size_t rustduck_section_file_sections_count(const RustDuckSectionFile &section_file) {
+std::size_t
+rustduck_section_file_sections_count(const RustDuckSectionFile &section_file) {
   return tspySectionFileSectionsCount(section_file.raw());
 }
 
-std::size_t rustduck_section_file_tables_count(const RustDuckSectionFile &section_file) {
+std::size_t
+rustduck_section_file_tables_count(const RustDuckSectionFile &section_file) {
   return tspySectionFileTablesCount(section_file.raw());
 }
 
@@ -77,8 +87,8 @@ void rustduck_section_file_set_crc_validation(RustDuckSectionFile &section_file,
 
 bool rustduck_section_file_load_binary_buffer(
     RustDuckSectionFile &section_file, rust::Slice<const std::uint8_t> data) {
-  return tspySectionLoadBuffer(section_file.raw(), data.empty() ? nullptr : data.data(),
-                               data.size());
+  return tspySectionLoadBuffer(
+      section_file.raw(), data.empty() ? nullptr : data.data(), data.size());
 }
 
 rust::Vec<std::uint8_t>
@@ -104,19 +114,22 @@ rustduck_section_file_to_binary(const RustDuckSectionFile &section_file) {
 
 bool rustduck_section_file_load_binary(RustDuckSectionFile &section_file,
                                        rust::Slice<const std::uint8_t> path) {
-  return tspySectionFileLoadBinary(section_file.raw(), rustduck::utf16_data(path),
+  return tspySectionFileLoadBinary(section_file.raw(),
+                                   rustduck::utf16_data(path),
                                    rustduck::utf16_size(path));
 }
 
 bool rustduck_section_file_save_binary(const RustDuckSectionFile &section_file,
                                        rust::Slice<const std::uint8_t> path) {
-  return tspySectionFileSaveBinary(section_file.raw(), rustduck::utf16_data(path),
+  return tspySectionFileSaveBinary(section_file.raw(),
+                                   rustduck::utf16_data(path),
                                    rustduck::utf16_size(path));
 }
 
 bool rustduck_section_file_load_xml(RustDuckSectionFile &section_file,
                                     rust::Slice<const std::uint8_t> source) {
-  return tspySectionFileLoadXML(section_file.raw(), rustduck::utf16_data(source),
+  return tspySectionFileLoadXML(section_file.raw(),
+                                rustduck::utf16_data(source),
                                 rustduck::utf16_size(source));
 }
 

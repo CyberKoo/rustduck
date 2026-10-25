@@ -6,20 +6,33 @@
 
 #include <cstdint>
 #include <memory>
+#include <utility>
 
 #include <tsTSAnalyzer.h>
 
 struct RustDuckAnalyzerReport;
 struct RustDuckAnalyzerService;
 
+// The first base releases the context after TSAnalyzer and the PMT collector
+// finish destruction. A derived member would release it before the base.
+class RustDuckAnalyzerContextLease {
+protected:
+  explicit RustDuckAnalyzerContextLease(std::shared_ptr<void> context) noexcept
+      : context_(std::move(context)) {}
+
+private:
+  std::shared_ptr<void> context_;
+};
+
 // Verified against TSDuck 3.44.x. RustDuckTSAnalyzer reads TSAnalyzer's
 // documented protected analysis state and copies it into an owned bridge model.
 // A typed bitrate hint is forwarded through the public
 // ts::TSAnalyzer::setBitrateHint() API. Re-review these fields and their
 // semantics whenever the header gate changes.
-class RustDuckTSAnalyzer final : public ts::TSAnalyzer {
+class RustDuckTSAnalyzer final : private RustDuckAnalyzerContextLease,
+                                 public ts::TSAnalyzer {
 public:
-  explicit RustDuckTSAnalyzer(ts::DuckContext &context);
+  explicit RustDuckTSAnalyzer(const RustDuckDuckContext &context);
 
   // Forwards a typed bitrate hint to the public
   // ts::TSAnalyzer::setBitrateHint() API before statistics are recomputed.

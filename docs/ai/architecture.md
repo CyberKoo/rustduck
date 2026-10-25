@@ -85,4 +85,5 @@ to the appropriate manifest. Keep build, analysis, profiler, and tool-generated
 output untracked through repository ignore rules.
 
 The change workflow owns documentation structure and link validation. The build
-script owns native source and header validation.
+script owns native source and header validation. `build_support.rs` keeps pure
+path and directive validation available to ordinary Rust tests.

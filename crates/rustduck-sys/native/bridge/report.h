@@ -5,22 +5,22 @@
 
 #include <memory>
 
+struct RustDuckReportState;
+
 class RustDuckReport final {
 public:
-  RustDuckReport(void *report, bool owned, bool asynchronous) noexcept;
+  RustDuckReport(void *report, bool owned, bool asynchronous);
   ~RustDuckReport() noexcept;
 
   RustDuckReport(const RustDuckReport &) = delete;
   RustDuckReport &operator=(const RustDuckReport &) = delete;
 
   void *raw() const noexcept;
+  std::shared_ptr<void> retain() const noexcept;
   void terminate() noexcept;
 
 private:
-  void *report_;
-  bool owned_;
-  bool asynchronous_;
-  bool terminated_;
+  std::shared_ptr<RustDuckReportState> state_;
 };
 
 std::unique_ptr<RustDuckReport> rustduck_report_null();

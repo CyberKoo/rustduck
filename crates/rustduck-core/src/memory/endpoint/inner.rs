@@ -22,15 +22,20 @@ pub(crate) struct MemoryOutputInner {
 }
 
 impl MemoryInputInner {
-    pub(super) fn new(queue: PacketQueue) -> Arc<Self> {
+    #[cfg(test)]
+    pub(crate) fn wait_for_waiter(&self) -> bool {
+        self.queue.wait_for_waiter()
+    }
+
+    pub(super) fn new(queue: PacketQueue) -> Result<Arc<Self>> {
         let inner = Arc::new(Self {
             queue,
             state: Mutex::new(EndpointState::new()),
             event_code: AtomicU32::new(0),
         });
-        let event_code = registry::register_input(&inner);
+        let event_code = registry::register_input(&inner)?;
         inner.event_code.store(event_code.raw(), Ordering::Relaxed);
-        inner
+        Ok(inner)
     }
 
     pub(crate) fn event_code(&self) -> u32 {
@@ -56,15 +61,20 @@ impl MemoryInputInner {
 }
 
 impl MemoryOutputInner {
-    pub(super) fn new(queue: PacketQueue) -> Arc<Self> {
+    #[cfg(test)]
+    pub(crate) fn wait_for_waiter(&self) -> bool {
+        self.queue.wait_for_waiter()
+    }
+
+    pub(super) fn new(queue: PacketQueue) -> Result<Arc<Self>> {
         let inner = Arc::new(Self {
             queue,
             state: Mutex::new(EndpointState::new()),
             event_code: AtomicU32::new(0),
         });
-        let event_code = registry::register_output(&inner);
+        let event_code = registry::register_output(&inner)?;
         inner.event_code.store(event_code.raw(), Ordering::Relaxed);
-        inner
+        Ok(inner)
     }
 
     pub(crate) fn event_code(&self) -> u32 {
@@ -90,14 +100,32 @@ impl MemoryOutputInner {
     }
 }
 
+impl MemoryInputInner {
+    fn registered_event_code(&self) -> Option<EventCode> {
+        let raw = self.event_code.load(Ordering::Relaxed);
+        (raw != 0).then_some(EventCode::from_raw(raw))
+    }
+}
+
+impl MemoryOutputInner {
+    fn registered_event_code(&self) -> Option<EventCode> {
+        let raw = self.event_code.load(Ordering::Relaxed);
+        (raw != 0).then_some(EventCode::from_raw(raw))
+    }
+}
+
 impl Drop for MemoryInputInner {
     fn drop(&mut self) {
-        registry::unregister(EventCode::from_raw(self.event_code.load(Ordering::Relaxed)));
+        if let Some(event_code) = self.registered_event_code() {
+            registry::unregister(event_code);
+        }
     }
 }
 
 impl Drop for MemoryOutputInner {
     fn drop(&mut self) {
-        registry::unregister(EventCode::from_raw(self.event_code.load(Ordering::Relaxed)));
+        if let Some(event_code) = self.registered_event_code() {
+            registry::unregister(event_code);
+        }
     }
 }

@@ -9,7 +9,7 @@ class RustDuckDuckContext;
 
 class RustDuckSectionFile final {
 public:
-  explicit RustDuckSectionFile(void *section_file) noexcept;
+  explicit RustDuckSectionFile(std::shared_ptr<void> section_file) noexcept;
   ~RustDuckSectionFile() noexcept;
 
   RustDuckSectionFile(const RustDuckSectionFile &) = delete;
@@ -18,15 +18,18 @@ public:
   void *raw() const noexcept;
 
 private:
-  void *section_file_;
+  std::shared_ptr<void> section_file_;
 };
 
 std::unique_ptr<RustDuckSectionFile>
 rustduck_section_file_new(const RustDuckDuckContext &context);
 void rustduck_section_file_clear(RustDuckSectionFile &section_file);
-std::size_t rustduck_section_file_binary_size(const RustDuckSectionFile &section_file);
-std::size_t rustduck_section_file_sections_count(const RustDuckSectionFile &section_file);
-std::size_t rustduck_section_file_tables_count(const RustDuckSectionFile &section_file);
+std::size_t
+rustduck_section_file_binary_size(const RustDuckSectionFile &section_file);
+std::size_t
+rustduck_section_file_sections_count(const RustDuckSectionFile &section_file);
+std::size_t
+rustduck_section_file_tables_count(const RustDuckSectionFile &section_file);
 void rustduck_section_file_set_crc_validation(RustDuckSectionFile &section_file,
                                               std::int32_t mode);
 bool rustduck_section_file_load_binary_buffer(

@@ -7,6 +7,33 @@
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
+#include <type_traits>
+
+// The shared state owns termination as well as allocation, so dependent native
+// objects keep an asynchronous report live until their own deletion completes.
+struct RustDuckReportState final {
+  RustDuckReportState(void *report, bool owned, bool asynchronous) noexcept
+      : report(report), owned(owned), asynchronous(asynchronous) {}
+
+  void terminate() noexcept {
+    if (asynchronous && !terminated) {
+      tspyTerminateAsyncReport(report);
+      terminated = true;
+    }
+  }
+
+  ~RustDuckReportState() noexcept {
+    terminate();
+    if (owned) {
+      tspyDeleteReport(report);
+    }
+  }
+
+  void *report;
+  bool owned;
+  bool asynchronous;
+  bool terminated = false;
+};
 
 namespace {
 
@@ -28,39 +55,35 @@ std::unique_ptr<RustDuckReport> make_report(void *report, bool owned,
   }
 }
 
-void report_forward_callback(int severity, const std::uint8_t *message,
-                             std::size_t size) noexcept {
+void *report_forward_callback(int severity, const tspy_uchar *message,
+                              std::size_t size) noexcept {
   try {
     const bool message_valid = message != nullptr || size == 0;
+    const auto *bytes = reinterpret_cast<const std::uint8_t *>(message);
     const rust::Slice<const std::uint8_t> message_slice(
-        message, message_valid ? size : 0);
+        bytes, message_valid ? size : 0);
     rustduck_report_forward_callback(severity, message_slice, message_valid);
   } catch (...) {
   }
+  return nullptr;
 }
+
+static_assert(std::is_convertible_v<decltype(&report_forward_callback),
+                                    tspy_log_callback>);
 
 } // namespace
 
-RustDuckReport::RustDuckReport(void *report, bool owned,
-                               bool asynchronous) noexcept
-    : report_(report), owned_(owned), asynchronous_(asynchronous),
-      terminated_(false) {}
+RustDuckReport::RustDuckReport(void *report, bool owned, bool asynchronous)
+    : state_(
+          std::make_shared<RustDuckReportState>(report, owned, asynchronous)) {}
 
-void *RustDuckReport::raw() const noexcept { return report_; }
+void *RustDuckReport::raw() const noexcept { return state_->report; }
 
-void RustDuckReport::terminate() noexcept {
-  if (asynchronous_ && !terminated_) {
-    tspyTerminateAsyncReport(report_);
-    terminated_ = true;
-  }
-}
+std::shared_ptr<void> RustDuckReport::retain() const noexcept { return state_; }
 
-RustDuckReport::~RustDuckReport() noexcept {
-  terminate();
-  if (owned_) {
-    tspyDeleteReport(report_);
-  }
-}
+void RustDuckReport::terminate() noexcept { state_->terminate(); }
+
+RustDuckReport::~RustDuckReport() noexcept = default;
 
 std::unique_ptr<RustDuckReport> rustduck_report_null() {
   rustduck_test_maybe_fail(RustDuckFailurePoint::ReportConstruct);

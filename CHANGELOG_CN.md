@@ -2,6 +2,47 @@
 
 本文件记录 rustduck 的发布内容。
 
+## [1.1.0] - 2026-10-25
+
+### 新增
+
+- `LogCallbackUtf16`、`PluginCallbackUtf16`、`UChar` 及对应的
+  `tspyNewPy*Utf16` 构造函数提供 TSDuck 的实际回调 ABI。集成测试直接在已安装的
+  TSDuck 动态库上验证这些声明。
+- `Standards::ALL` 和 `Standards::all()` 提供全部已定义标准位。
+  `Error::ResourceExhausted` 报告有界进程资源耗尽。
+- 通过 manifest lint、稳定工具链格式与 Clippy 检查、CI 和 Rust 1.85 检查执行现有
+  安全与兼容性契约。
+
+### 修复
+
+- 原生 bridge owner 将 report、context 和已注册 handler 保持至依赖对象销毁完成，
+  上游 bridge 句柄提前释放后，原有 safe 调用仍可正常使用。异步 report 在最后一个
+  依赖 owner 释放后结束原生生命周期；原生构造失败时释放已持有的资源。
+- Processor 停止令牌唤醒阻塞的内存输入和输出回调，覆盖启动期间进入的输入回调。
+  正常终止的等待完成后解除队列关联，使后续请求保留仍可读取的输出。
+- 原生日志和插件回调使用 TSDuck 的 UTF-16 指针类型，日志回调通过预期的 `void*`
+  返回通道返回空指针。
+- 构建选择路径和 `tsconfig` 值在生成按行解析的 Cargo 指令前拒绝控制字符。
+- 原生分析器在转换点对每种 `BitRate` 表示统一拒绝非有限和负数码率提示。
+- 原生回写错误 reporter 在返回 C++ 前遏制 Rust panic。
+- 重同步解码器在候选布局的确认窗口完整后至多检查一次，使未确认输入的搜索工作量
+  保持线性；已同步输入的压缩搬移量同样保持线性。
+- `Standards` 的补集结果只保留已定义位。raw 参数的 `Debug` 输出隐藏原生地址，
+  事件码分配具有有限上界。
+
+### 废弃
+
+- `LogCallback`、`PluginCallback`、`tspyNewPySyncReport`、
+  `tspyNewPyAsyncReport` 和 `tspyNewPyPluginEventHandler` 保留旧声明并标记废弃。
+  这些回调声明与 TSDuck ABI 不一致，可能导致未定义行为。请迁移到 `Utf16` 回调类型
+  和构造函数；旧声明仍保留该风险。
+
+### 兼容性
+
+- safe bridge、core 和 facade 保留 1.0.0 的接口签名及调用方式，继续支持 Rust 1.85
+  和 TSDuck 3.44.x。旧 raw 回调 API 保留签名以便迁移，并带有上述风险说明。
+
 ## [1.0.0] - 2026-09-11
 
 rustduck 面向 TSDuck 3.44.x 的首个稳定版本。

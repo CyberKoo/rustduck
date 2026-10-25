@@ -7,7 +7,7 @@
 //! callback guarantees of the `rustduck-core` safe implementation re-exported
 //! by the `rustduck` facade.
 
-/// Exact raw declarations for the `tspy*` C ABI used by TSDuck's Python API.
+/// Raw declarations, including ABI-correct UTF-16 callbacks and deprecated legacy contracts.
 pub mod raw;
 
 /// The sole CXX bridge declaration module.

@@ -107,3 +107,66 @@ fn linked_runtime_matches_the_supported_header_major_and_minor() {
         rustduck_sys::TSDUCK_HEADER_VERSION_MINOR
     );
 }
+
+#[test]
+fn utf16_callback_aliases_accept_the_upstream_function_shapes() {
+    unsafe extern "C" fn log_callback(
+        _: i32,
+        _: *const raw::UChar,
+        _: usize,
+    ) -> *mut std::ffi::c_void {
+        std::ptr::null_mut()
+    }
+    unsafe extern "C" fn plugin_callback(
+        _: u32,
+        _: *const raw::UChar,
+        _: usize,
+        _: usize,
+        _: usize,
+        _: usize,
+        _: usize,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        _: usize,
+        _: bool,
+        _: *mut std::ffi::c_void,
+    ) -> bool {
+        true
+    }
+
+    let _: raw::LogCallbackUtf16 = log_callback;
+    let _: raw::PluginCallbackUtf16 = plugin_callback;
+    assert_eq!(size_of::<raw::UChar>(), 2);
+    assert_eq!(align_of::<raw::UChar>(), 2);
+}
+
+#[test]
+fn argument_debug_output_redacts_native_pointers() {
+    // SAFETY: both structures contain only integers and raw pointers, for which
+    // an all-zero bit pattern is valid. Every field is initialized.
+    let mut processor: TSProcessorArgs = unsafe { std::mem::zeroed() };
+    // SAFETY: same field validity argument as above.
+    let mut switcher: InputSwitcherArgs = unsafe { std::mem::zeroed() };
+    let mut storage = [0_u8; 16];
+    processor.plugins = storage.as_mut_ptr();
+    switcher.plugins = storage.as_mut_ptr();
+    switcher.event_command = storage.as_mut_ptr();
+    switcher.event_udp_addr = storage.as_mut_ptr();
+    switcher.local_addr = storage.as_mut_ptr();
+
+    let processor_pointer = format!("{:p}", processor.plugins);
+    let processor_debug = format!("{processor:?}");
+    assert!(processor_debug.contains("plugins: non-null"));
+    assert!(!processor_debug.contains(&processor_pointer));
+
+    let switcher_debug = format!("{switcher:?}");
+    assert!(switcher_debug.contains("plugins: non-null"));
+    assert!(switcher_debug.contains("event_command: non-null"));
+    assert!(switcher_debug.contains("event_udp_addr: non-null"));
+    assert!(switcher_debug.contains("local_addr: non-null"));
+    assert!(!switcher_debug.contains(&processor_pointer));
+
+    processor.plugins = std::ptr::null_mut();
+    assert!(format!("{processor:?}").contains("plugins: null"));
+}

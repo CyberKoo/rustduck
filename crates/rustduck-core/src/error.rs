@@ -41,6 +41,13 @@ pub enum Error {
         operation: &'static str,
     },
 
+    /// A bounded internal resource has no space for another entry.
+    #[error("resource exhausted: {resource}")]
+    ResourceExhausted {
+        /// Stable identifier for the exhausted resource.
+        resource: &'static str,
+    },
+
     /// A native operation threw an exception that was contained at the boundary.
     #[error("native operation {operation} raised {kind:?}")]
     NativeException {

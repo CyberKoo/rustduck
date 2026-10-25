@@ -1,20 +1,22 @@
 #include "rustduck-sys/native/bridge/input_switcher.h"
 
-#include "rustduck-sys/native/tspy.h"
 #include "rustduck-sys/native/bridge/test_hooks.h"
+#include "rustduck-sys/native/tspy.h"
 #include "rustduck-sys/src/bridge.rs.h"
 
 #include <cstdint>
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 
 long checked_long(std::int64_t value) {
   if (value < std::numeric_limits<long>::min() ||
       value > std::numeric_limits<long>::max()) {
-    throw std::invalid_argument("input switcher numeric option is outside native long range");
+    throw std::invalid_argument(
+        "input switcher numeric option is outside native long range");
   }
   return static_cast<long>(value);
 }
@@ -31,33 +33,46 @@ void validate_utf16(const rust::Vec<std::uint8_t> &buffer) {
 
 } // namespace
 
-RustDuckInputSwitcher::RustDuckInputSwitcher(void *switcher) noexcept : switcher_(switcher) {}
+RustDuckInputSwitcher::RustDuckInputSwitcher(
+    std::shared_ptr<void> switcher) noexcept
+    : switcher_(std::move(switcher)) {}
 
-RustDuckInputSwitcher::~RustDuckInputSwitcher() noexcept {
-  tspyDeleteInputSwitcher(switcher_);
+RustDuckInputSwitcher::~RustDuckInputSwitcher() noexcept = default;
+
+void *RustDuckInputSwitcher::raw() const noexcept { return switcher_.get(); }
+
+void RustDuckInputSwitcher::retain_handler(
+    const RustDuckMemoryHandler &handler) {
+  handlers_.push_back(handler.retain());
 }
-
-void *RustDuckInputSwitcher::raw() const noexcept { return switcher_; }
 
 std::unique_ptr<RustDuckInputSwitcher>
 rustduck_input_switcher_new(const RustDuckReport &report) {
   rustduck_test_maybe_fail(RustDuckFailurePoint::SwitcherConstruct);
-  void *switcher = tspyNewInputSwitcher(report.raw());
-  if (switcher == nullptr) {
+  auto switcher =
+      std::shared_ptr<void>(tspyNewInputSwitcher(report.raw()),
+                            [report = report.retain()](void *pointer) {
+                              if (pointer != nullptr) {
+                                tspyDeleteInputSwitcher(pointer);
+                              }
+                            });
+  if (!switcher) {
     throw std::runtime_error("native input switcher construction failed");
   }
-  return std::make_unique<RustDuckInputSwitcher>(switcher);
+  return std::make_unique<RustDuckInputSwitcher>(std::move(switcher));
 }
 
-void rustduck_input_switcher_register_input(RustDuckInputSwitcher &switcher,
-                                            const RustDuckMemoryHandler &handler) {
+void rustduck_input_switcher_register_input(
+    RustDuckInputSwitcher &switcher, const RustDuckMemoryHandler &handler) {
   rustduck_test_maybe_fail(RustDuckFailurePoint::SwitcherRegisterHandler);
+  switcher.retain_handler(handler);
   tspyPluginEventHandlerRegisterInput(switcher.raw(), handler.raw());
 }
 
-void rustduck_input_switcher_register_output(RustDuckInputSwitcher &switcher,
-                                             const RustDuckMemoryHandler &handler) {
+void rustduck_input_switcher_register_output(
+    RustDuckInputSwitcher &switcher, const RustDuckMemoryHandler &handler) {
   rustduck_test_maybe_fail(RustDuckFailurePoint::SwitcherRegisterHandler);
+  switcher.retain_handler(handler);
   tspyPluginEventHandlerRegisterOutput(switcher.raw(), handler.raw());
 }
 

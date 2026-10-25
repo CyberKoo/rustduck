@@ -12,7 +12,7 @@
 
 ## 状态与范围
 
-- **1.0.x** —— 在版本匹配的 TSDuck 3.44.x 原生适配器之上的安全 Rust API，发布为
+- **1.1.0** —— 在版本匹配的 TSDuck 3.44.x 原生适配器之上的安全 Rust API，发布为
   `rustduck` facade、`rustduck-core`、`rustduck-sys`，以及两个可独立使用的
   `rustduck-ext-*` crate。
 - 这是 **binding**，不是纯 Rust 重实现。构建需要安装 TSDuck 3.44.x，运行时需能加载
@@ -37,6 +37,9 @@ TSDuck 未安装在默认前缀时：
 | `TSDUCK_PREFIX`      | TSDuck 安装前缀       |
 | `TSDUCK_INCLUDE_DIR` | TSDuck 头文件所在目录 |
 | `TSDUCK_LIBRARY_DIR` | TSDuck 库文件所在目录 |
+
+构建选择路径和 `tsconfig` 值在生成 Cargo 指令前会拒绝控制字符。回调集成测试直接在
+已安装的 TSDuck 动态库上运行。
 
 ## 安装
 
@@ -89,10 +92,17 @@ rustduck = "1"
   `Report`、`SectionFile` 均为 `!Send + !Sync`，只能在其创建线程上使用。
 - 内存端点是例外：它们是 `Send + Sync`，可跨线程移动。
 - 从其他线程停止正在运行的 processor：clone `abort_token()` 后调用 `request()`。等待
-  终止与销毁仍在创建线程上执行；销毁后调用 `request()` 为空操作。
+  终止与销毁仍在创建线程上执行；请求会中止绑定的内存队列，唤醒阻塞的回调和调用者。
+  正常终止的等待完成后，队列中的输出可继续读取；销毁后调用 `request()` 为空操作。
 - 若 `start` 在与 TSDuck 交互后失败，该宿主处于 `Failed` 状态且无法重用，应新建一个。
 
 ## 稳定性与局限
+
+- `rustduck-sys::bridge::ffi` 的 owner 将原生 report、context 和已注册 handler
+  保持至依赖对象销毁完成。原始 `tspy*` ABI 继续由调用者负责管理所有权。
+- 旧 raw `LogCallback`、`PluginCallback` 及其构造函数已废弃，因为其声明与 TSDuck
+  ABI 不一致，可能导致未定义行为。请使用 `Utf16` 回调类型和构造函数；safe bridge
+  已使用修正后的原生回调契约。
 
 - 仅支持 TSDuck 3.44.x。构建过程校验头文件的 major/minor，仓库 ABI 集成测试校验链接
   运行库的 major/minor；补丁版本依据兼容策略处理，不做精确相等校验。

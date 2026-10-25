@@ -23,9 +23,8 @@ pub struct MemoryOutput {
 impl MemoryOutput {
     /// Creates a bounded output endpoint with a capacity in complete TS packets.
     pub fn new(capacity_bytes: NonZeroUsize, policy: MemoryQueuePolicy) -> Result<Arc<Self>> {
-        Ok(Arc::new(Self {
-            inner: MemoryOutputInner::new(PacketQueue::new(capacity(capacity_bytes)?, policy)),
-        }))
+        let inner = MemoryOutputInner::new(PacketQueue::new(capacity(capacity_bytes)?, policy))?;
+        Ok(Arc::new(Self { inner }))
     }
 
     /// Blocks until one output payload, orderly EOF, or abort.

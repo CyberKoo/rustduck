@@ -8,7 +8,7 @@
 
 class RustDuckSystemMonitor final {
 public:
-  explicit RustDuckSystemMonitor(void *monitor) noexcept;
+  explicit RustDuckSystemMonitor(std::shared_ptr<void> monitor) noexcept;
   ~RustDuckSystemMonitor() noexcept;
 
   RustDuckSystemMonitor(const RustDuckSystemMonitor &) = delete;
@@ -17,7 +17,7 @@ public:
   void *raw() const noexcept;
 
 private:
-  void *monitor_;
+  std::shared_ptr<void> monitor_;
 };
 
 std::unique_ptr<RustDuckSystemMonitor>

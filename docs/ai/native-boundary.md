@@ -15,7 +15,10 @@ fields are version-specific implementation details. Isolate
 their use in the matching native adapter and re-review layout, ownership,
 exception, and thread assumptions whenever the supported header line changes.
 Treat build-selection variables and paths as untrusted input. Validate them and
-fail clearly for incomplete or mismatched installations.
+fail clearly for incomplete or mismatched installations. Reject control
+characters before paths or `tsconfig` values reach line-based Cargo directives;
+preserve valid spaces in installation paths. Exercise corrected callbacks
+against the installed TSDuck library during release checks.
 
 ## Pointer and unsafe rules
 
@@ -42,6 +45,10 @@ Every native operation that can throw or fail returns an explicit status,
 error, or result object. Catch C++ exceptions in the adapter and map them to a
 Rust `Result`. Each failure produces an explicit error, and each success
 produces a complete valid value.
+
+A CXX declaration that generates a safe Rust function validates caller input in
+its native adapter and maps violations to its result. Declare `unsafe fn` when
+the caller must uphold a precondition that the adapter cannot establish.
 
 Contain Rust panics before control returns to C or CXX. Public error messages
 identify the safe operation and use safe identifiers while omitting native
