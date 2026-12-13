@@ -53,3 +53,19 @@ fn rejects_control_characters_in_tsconfig_values() {
     }
     assert!(build_support::validate_flag("tsconfig --libs", "tsduck").is_ok());
 }
+
+#[test]
+fn rejects_commas_in_rpath_directives() {
+    let path = build_support::validate_path(
+        "TSDUCK_LIBRARY_DIR",
+        OsStr::new("/opt/tsduck,-rpath,/injected"),
+    )
+    .expect("comma path has no control chars");
+    let error = build_support::checked_rpath("TSDUCK_LIBRARY_DIR", &path)
+        .expect_err("comma in -Wl,-rpath must be rejected");
+    assert!(error.contains("comma"));
+    assert!(
+        build_support::checked_rpath("TSDUCK_LIBRARY_DIR", std::path::Path::new("/opt/TS Duck"))
+            .is_ok()
+    );
+}

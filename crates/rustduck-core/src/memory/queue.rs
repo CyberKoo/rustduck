@@ -150,6 +150,15 @@ impl PacketQueue {
             return Ok(Some(data));
         }
 
+        enum Piece {
+            Owned(Vec<u8>),
+            Shared {
+                data: Arc<[u8]>,
+                start: usize,
+                end: usize,
+            },
+        }
+
         let mut pieces = Vec::new();
         let mut total = 0;
         while total < max_size {
@@ -159,14 +168,22 @@ impl PacketQueue {
             let available = chunk.remaining();
             let take = (max_size - total).min(available);
             match chunk {
-                Chunk::Owned(data) if take == data.len() => pieces.push((Arc::from(data), 0, take)),
+                Chunk::Owned(data) if take == data.len() => pieces.push(Piece::Owned(data)),
                 Chunk::Owned(data) => {
                     let data: Arc<[u8]> = Arc::from(data);
-                    pieces.push((Arc::clone(&data), 0, take));
+                    pieces.push(Piece::Shared {
+                        data: Arc::clone(&data),
+                        start: 0,
+                        end: take,
+                    });
                     state.chunks.push_front(Chunk::Shared { data, start: take });
                 }
                 Chunk::Shared { data, start } => {
-                    pieces.push((Arc::clone(&data), start, start + take));
+                    pieces.push(Piece::Shared {
+                        data: Arc::clone(&data),
+                        start,
+                        end: start + take,
+                    });
                     if take != available {
                         state.chunks.push_front(Chunk::Shared {
                             data,
@@ -185,8 +202,11 @@ impl PacketQueue {
         self.changed.notify_all();
 
         let mut output = Vec::with_capacity(total);
-        for (data, start, end) in pieces {
-            output.extend_from_slice(&data[start..end]);
+        for piece in pieces {
+            match piece {
+                Piece::Owned(data) => output.extend_from_slice(&data),
+                Piece::Shared { data, start, end } => output.extend_from_slice(&data[start..end]),
+            }
         }
         Ok(Some(output))
     }

@@ -1,5 +1,7 @@
 //! Borrowed normalized transport-stream packet parsing.
 
+use std::fmt;
+
 use crate::TS_PACKET_SIZE;
 
 /// A validated borrowed view of one normalized 188-byte TS packet.
@@ -20,6 +22,33 @@ pub enum PacketError {
     /// The adaptation field extends beyond the packet boundary.
     TruncatedAdaptationField,
 }
+
+impl fmt::Display for PacketError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidLength { actual } => {
+                write!(
+                    formatter,
+                    "invalid TS packet length: expected {TS_PACKET_SIZE}, got {actual}"
+                )
+            }
+            Self::InvalidSyncByte { actual } => {
+                write!(
+                    formatter,
+                    "invalid TS sync byte: expected 0x47, got 0x{actual:02X}"
+                )
+            }
+            Self::ReservedAdaptationFieldControl => {
+                formatter.write_str("reserved adaptation-field control value 0")
+            }
+            Self::TruncatedAdaptationField => {
+                formatter.write_str("adaptation field exceeds valid TS packet layout")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PacketError {}
 
 /// Header fields decoded from a [`Packet`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,8 +90,17 @@ impl<'a> Packet<'a> {
         if control == 0 {
             return Err(PacketError::ReservedAdaptationFieldControl);
         }
-        if control & 0b10 != 0 && 5usize.saturating_add(bytes[4] as usize) > TS_PACKET_SIZE {
-            return Err(PacketError::TruncatedAdaptationField);
+        if control & 0b10 != 0 {
+            let max_adaptation_length = if control & 0b01 != 0 {
+                // ISO/IEC 13818-1 §2.4.3.5: adaptation + payload requires at
+                // least one payload byte (`adaptation_field_length <= 182`).
+                TS_PACKET_SIZE - 6
+            } else {
+                TS_PACKET_SIZE - 5
+            };
+            if (bytes[4] as usize) > max_adaptation_length {
+                return Err(PacketError::TruncatedAdaptationField);
+            }
         }
         Ok(Self { bytes })
     }
@@ -90,6 +128,14 @@ impl<'a> Packet<'a> {
             let size = self.bytes[4] as usize;
             &self.bytes[5..5 + size]
         })
+    }
+
+    /// Returns whether the adaptation-field discontinuity indicator is set.
+    #[must_use]
+    pub fn discontinuity_indicator(self) -> bool {
+        self.adaptation_field()
+            .and_then(|field| field.first())
+            .is_some_and(|flags| flags & 0x80 != 0)
     }
 
     /// Returns the payload bytes, excluding the header and adaptation field.
@@ -161,5 +207,15 @@ mod tests {
             Packet::parse(&bytes),
             Err(PacketError::TruncatedAdaptationField)
         );
+        // Adaptation + payload (control = 0b11) with length 183 leaves zero payload bytes.
+        bytes[3] = 0x30;
+        bytes[4] = 183;
+        assert_eq!(
+            Packet::parse(&bytes),
+            Err(PacketError::TruncatedAdaptationField)
+        );
+        bytes[4] = 182;
+        let parsed = Packet::parse(&bytes).expect("182-byte adaptation leaves 1 payload byte");
+        assert_eq!(parsed.payload().map(<[u8]>::len), Some(1));
     }
 }

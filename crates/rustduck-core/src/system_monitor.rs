@@ -7,7 +7,7 @@ use rustduck_sys::bridge::ffi;
 
 use crate::buffer::encode_utf16_path;
 use crate::error::native_exception;
-use crate::host::{invalid_state, require_state};
+use crate::host::require_state;
 use crate::{Error, HostState, Report, Result};
 
 /// Optional system-monitor configuration.
@@ -81,15 +81,14 @@ impl SystemMonitor {
             .map_err(|error| self.fail_after_native_exception("SystemMonitor::stop", error))
     }
 
-    /// Waits until the native worker has stopped.
+    /// Waits until the native worker has stopped after [`Self::stop`].
     pub fn wait_for_termination(&mut self) -> Result<()> {
-        if !self.state.is_active() {
-            return Err(invalid_state(
-                "SystemMonitor",
-                "wait_for_termination",
-                self.state,
-            ));
-        }
+        require_state(
+            "SystemMonitor",
+            "wait_for_termination",
+            self.state,
+            HostState::Stopping,
+        )?;
         ffi::rustduck_system_monitor_wait(self.native.pin_mut()).map_err(|error| {
             self.fail_after_native_exception("SystemMonitor::wait_for_termination", error)
         })?;
@@ -133,5 +132,24 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn wait_for_termination_requires_stopping_state() {
+        let _lock = crate::host::native_test_lock();
+        let report = Report::null().expect("report");
+        let mut monitor = SystemMonitor::new(report, None).expect("monitor");
+        monitor.start().expect("start");
+        assert!(matches!(
+            monitor.wait_for_termination(),
+            Err(Error::InvalidState {
+                object: "SystemMonitor",
+                operation: "wait_for_termination",
+                state: "running",
+            })
+        ));
+        monitor.stop().expect("stop");
+        monitor.wait_for_termination().expect("wait after stop");
+        assert_eq!(monitor.state(), HostState::Stopped);
     }
 }

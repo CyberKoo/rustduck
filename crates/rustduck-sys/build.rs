@@ -56,6 +56,12 @@ fn env_path(variable: &str) -> Option<PathBuf> {
     })
 }
 
+fn has_explicit_tsduck_env() -> bool {
+    env::var_os("TSDUCK_PREFIX").is_some()
+        || env::var_os("TSDUCK_INCLUDE_DIR").is_some()
+        || env::var_os("TSDUCK_LIBRARY_DIR").is_some()
+}
+
 fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
     let output = Command::new(program).args(args).output().ok()?;
     if !output.status.success() {
@@ -63,6 +69,9 @@ fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let value = stdout.trim();
+    if value.is_empty() {
+        return None;
+    }
     let operation = format!("{program} {}", args.join(" "));
     build_support::validate_flag(&operation, value).unwrap_or_else(|error| panic!("{error}"));
     Some(value.to_owned())
@@ -195,20 +204,6 @@ fn configure_native_build(build: &mut cc::Build, dirs: &[PathBuf], flags: Option
     }
 }
 
-fn profile_target_directory(manifest_dir: &Path) -> PathBuf {
-    // OUT_DIR is <target>/<profile>/build/<package-hash>/out. The compile
-    // database belongs to this active profile, not a stale workspace-level
-    // database from a prior native source manifest.
-    env::var_os("OUT_DIR")
-        .and_then(|path| {
-            PathBuf::from(path)
-                .ancestors()
-                .nth(3)
-                .map(Path::to_path_buf)
-        })
-        .unwrap_or_else(|| manifest_dir.join("target"))
-}
-
 fn generate_compile_commands(manifest_dir: &Path, compiler: &cc::Tool) -> std::io::Result<()> {
     let mut common_arguments = vec![compiler.path().to_string_lossy().into_owned()];
     common_arguments.extend(
@@ -234,10 +229,9 @@ fn generate_compile_commands(manifest_dir: &Path, compiler: &cc::Tool) -> std::i
             })
         })
         .collect::<Vec<_>>();
-    let target_directory = profile_target_directory(manifest_dir);
-    fs::create_dir_all(&target_directory)?;
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo must provide OUT_DIR"));
     fs::write(
-        target_directory.join("compile_commands.json"),
+        out_dir.join("compile_commands.json"),
         format!(
             "{}\n",
             serde_json::to_string_pretty(&commands).expect("serialize compile commands")
@@ -299,44 +293,61 @@ fn collect_native_files(
     Ok(())
 }
 
-fn link_tsduck() {
-    if let Some(path) = env_path("TSDUCK_LIBRARY_DIR") {
-        println!("{}", build_support::link_search(&path));
-        println!("{}", build_support::rpath(&path));
-    } else if let Some(path) = command_stdout("tsconfig", &["--lib"]) {
-        let path =
-            build_support::validate_path("tsconfig --lib", std::ffi::OsStr::new(path.as_str()))
-                .unwrap_or_else(|error| panic!("{error}"));
-        if path.is_dir() {
-            println!("{}", build_support::link_search(&path));
-            println!("{}", build_support::rpath(&path));
-        }
+fn emit_library_dir(variable: &str, path: &Path) {
+    println!("{}", build_support::link_search(path));
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+        let directive =
+            build_support::checked_rpath(variable, path).unwrap_or_else(|error| panic!("{error}"));
+        println!("{directive}");
     }
-    if let Some(flags) = command_stdout("tsconfig", &["--libs"]) {
-        for flag in flags.split_whitespace() {
-            if let Some(library) = flag.strip_prefix("-l") {
-                if !library.is_empty() {
-                    build_support::validate_flag("tsconfig --libs -l", library)
-                        .unwrap_or_else(|error| panic!("{error}"));
-                    println!("cargo:rustc-link-lib=dylib={library}");
-                }
-            } else if let Some(path) = flag.strip_prefix("-L") {
-                if !path.is_empty() {
-                    let path = build_support::validate_path(
-                        "tsconfig --libs -L",
-                        std::ffi::OsStr::new(path),
-                    )
-                    .unwrap_or_else(|error| panic!("{error}"));
-                    println!("{}", build_support::link_search(&path));
-                }
-            } else if flag == "-pthread" {
-                println!("cargo:rustc-link-arg=-pthread");
+}
+
+fn link_tsduck(use_tsconfig: bool) {
+    if let Some(path) = env_path("TSDUCK_LIBRARY_DIR") {
+        emit_library_dir("TSDUCK_LIBRARY_DIR", &path);
+    } else if let Some(prefix) = env_path("TSDUCK_PREFIX") {
+        for candidate in [prefix.join("lib"), prefix.join("lib64")] {
+            if candidate.is_dir() {
+                emit_library_dir("TSDUCK_PREFIX", &candidate);
             }
         }
-    } else {
-        println!("cargo:rustc-link-lib=dylib=tsduck");
-        println!("cargo:rustc-link-lib=dylib=tscore");
+    } else if use_tsconfig {
+        if let Some(path) = command_stdout("tsconfig", &["--lib"]) {
+            let path =
+                build_support::validate_path("tsconfig --lib", std::ffi::OsStr::new(path.as_str()))
+                    .unwrap_or_else(|error| panic!("{error}"));
+            if path.is_dir() {
+                emit_library_dir("tsconfig --lib", &path);
+            }
+        }
     }
+    if use_tsconfig {
+        if let Some(flags) = command_stdout("tsconfig", &["--libs"]) {
+            for flag in flags.split_whitespace() {
+                if let Some(library) = flag.strip_prefix("-l") {
+                    if !library.is_empty() {
+                        build_support::validate_flag("tsconfig --libs -l", library)
+                            .unwrap_or_else(|error| panic!("{error}"));
+                        println!("cargo:rustc-link-lib=dylib={library}");
+                    }
+                } else if let Some(path) = flag.strip_prefix("-L") {
+                    if !path.is_empty() {
+                        let path = build_support::validate_path(
+                            "tsconfig --libs -L",
+                            std::ffi::OsStr::new(path),
+                        )
+                        .unwrap_or_else(|error| panic!("{error}"));
+                        println!("{}", build_support::link_search(&path));
+                    }
+                } else if flag == "-pthread" {
+                    println!("cargo:rustc-link-arg=-pthread");
+                }
+            }
+            return;
+        }
+    }
+    println!("cargo:rustc-link-lib=dylib=tsduck");
+    println!("cargo:rustc-link-lib=dylib=tscore");
 }
 
 fn main() {
@@ -354,13 +365,19 @@ fn main() {
         return;
     }
 
-    let tsconfig_cflags = command_stdout("tsconfig", &["--cflags"]);
+    let use_tsconfig = !has_explicit_tsduck_env();
+    let tsconfig_cflags = use_tsconfig
+        .then(|| command_stdout("tsconfig", &["--cflags"]))
+        .flatten();
     let include_dirs = include_dirs(tsconfig_cflags.as_deref());
     let version = tsduck_header_version(&include_dirs);
     write_version_constants(&version);
 
     let mut native = cxx_build::bridge("src/bridge.rs");
-    native.warnings(true).flag_if_supported("-std=c++20");
+    native
+        .warnings(true)
+        .flag_if_supported("-std=c++20")
+        .flag_if_supported("/std:c++20");
     for source in NATIVE_SOURCES {
         native.file(source);
     }
@@ -376,6 +393,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build_support.rs");
     println!("cargo:rerun-if-changed=src/bridge.rs");
+    println!("cargo:rerun-if-changed={}", version.path.display());
     for source in NATIVE_SOURCES {
         println!("cargo:rerun-if-changed={source}");
     }
@@ -390,5 +408,5 @@ fn main() {
     ] {
         println!("cargo:rerun-if-env-changed={name}");
     }
-    link_tsduck();
+    link_tsduck(use_tsconfig);
 }

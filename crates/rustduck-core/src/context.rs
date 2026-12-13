@@ -29,8 +29,12 @@ impl Standards {
     pub const JAPAN: Self = Self(0x20);
     /// ABNT standards.
     pub const ABNT: Self = Self(0x40);
+    /// DTMB standards.
+    pub const DTMB: Self = Self(0x80);
+    /// Strict DVB standards (excluding the DVB subset used by ISDB).
+    pub const DVBONLY: Self = Self(0x8000);
     /// All defined standards.
-    pub const ALL: Self = Self(0x7f);
+    pub const ALL: Self = Self(0x80ff);
 
     /// Returns the raw TSDuck standards bitmask.
     pub const fn bits(self) -> u32 {
@@ -124,6 +128,7 @@ impl DuckContext {
 
     /// Adds standards to the active mask.
     pub fn add_standards(&mut self, standards: Standards) -> Result<()> {
+        validate_standards(standards)?;
         ffi::rustduck_context_add_standards(self.native.pin_mut(), standards.bits())
             .map_err(|error| native_exception("DuckContext::add_standards", error))
     }
@@ -141,6 +146,7 @@ impl DuckContext {
 
     /// Replaces the active standards mask.
     pub fn reset_standards(&mut self, standards: Standards) -> Result<()> {
+        validate_standards(standards)?;
         ffi::rustduck_context_reset_standards(self.native.pin_mut(), standards.bits())
             .map_err(|error| native_exception("DuckContext::reset_standards", error))
     }
@@ -168,6 +174,16 @@ impl DuckContext {
     }
 }
 
+fn validate_standards(standards: Standards) -> Result<()> {
+    if standards.bits() > u32::from(u16::MAX) {
+        return Err(Error::InvalidArgument {
+            field: "standards",
+            message: "must fit TSDuck's 16-bit Standards bitmask".to_owned(),
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::Standards;
@@ -180,9 +196,11 @@ mod tests {
             | Standards::ATSC
             | Standards::ISDB
             | Standards::JAPAN
-            | Standards::ABNT;
-        assert_eq!(Standards::ALL.bits(), 0x7f);
-        assert_eq!(Standards::all().bits(), 0x7f);
+            | Standards::ABNT
+            | Standards::DTMB
+            | Standards::DVBONLY;
+        assert_eq!(Standards::ALL.bits(), 0x80ff);
+        assert_eq!(Standards::all().bits(), 0x80ff);
         assert_eq!(defined.bits(), Standards::ALL.bits());
     }
 
@@ -190,8 +208,9 @@ mod tests {
     fn not_keeps_only_defined_standard_bits() {
         assert_eq!((!Standards::NONE).bits(), Standards::ALL.bits());
         assert_eq!((!Standards::ALL).bits(), Standards::NONE.bits());
-        assert_eq!((!Standards::MPEG).bits(), 0x7e);
+        assert_eq!((!Standards::MPEG).bits(), 0x80fe);
         assert_eq!((!Standards(0xffff_ffff)).bits(), Standards::NONE.bits());
-        assert_eq!((!Standards(0x80)).bits(), Standards::ALL.bits());
+        assert_eq!((!Standards::DTMB).bits(), 0x807f);
+        assert_eq!((!Standards(0x0100)).bits(), Standards::ALL.bits());
     }
 }

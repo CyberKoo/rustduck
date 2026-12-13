@@ -444,8 +444,31 @@ mod tests {
         let _lock = forwarder_test_lock();
         let forwarder = ReportForwarder::new(|_, _| panic!("callback"));
         let active = acquire_report_forwarder(&forwarder).expect("first forwarder");
-        dispatch_report_forwarder(Severity::Info.abi_value(), &[0xFF, 0xFE, b'x', 0], true);
+        let message: Vec<u8> = "x".encode_utf16().flat_map(u16::to_ne_bytes).collect();
+        dispatch_report_forwarder(Severity::Info.abi_value(), &message, true);
         assert_eq!(forwarder.take_error(), Some(ReportForwarderError::Panic));
+        drop(active);
+    }
+
+    #[test]
+    fn preserves_leading_zwnbsp_in_forwarded_messages() {
+        let _lock = forwarder_test_lock();
+        let received = Arc::new(Mutex::new(None));
+        let received_slot = Arc::clone(&received);
+        let forwarder = ReportForwarder::new(move |_, text| {
+            *received_slot.lock().expect("received lock") = Some(text.to_owned());
+        });
+        let active = acquire_report_forwarder(&forwarder).expect("first forwarder");
+        let message: Vec<u8> = "\u{feff}hello"
+            .encode_utf16()
+            .flat_map(u16::to_ne_bytes)
+            .collect();
+        dispatch_report_forwarder(Severity::Info.abi_value(), &message, true);
+        assert_eq!(forwarder.take_error(), None);
+        assert_eq!(
+            received.lock().expect("received lock").as_deref(),
+            Some("\u{feff}hello")
+        );
         drop(active);
     }
 

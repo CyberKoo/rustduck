@@ -164,7 +164,13 @@ impl ResyncDecoder {
             self.compact();
             let room = self.max_buffer_size - self.buffered_len();
             if room == 0 {
-                return self.stall();
+                if self.detected_layout.is_some() {
+                    self.decode(output)?;
+                }
+                if self.max_buffer_size == self.buffered_len() {
+                    return self.stall();
+                }
+                continue;
             }
             let count = room.min(input.len());
             self.buffer.extend_from_slice(&input[..count]);
@@ -267,7 +273,6 @@ impl ResyncDecoder {
                         }
                     };
                 }
-                self.start += 1;
                 self.detected_layout = None;
                 self.reset_search();
                 continue;
@@ -323,8 +328,8 @@ impl ResyncDecoder {
         }
 
         let mut best: Option<(usize, usize)> = None;
-        for index in 0..count {
-            let Some(start) = self.search.candidates[index].confirmed else {
+        for (index, candidate) in self.search.candidates.iter().enumerate().take(count) {
+            let Some(start) = candidate.confirmed else {
                 continue;
             };
             match best {
@@ -575,6 +580,67 @@ mod tests {
 
         decoder.push(&input, &mut output).expect("recover");
         assert_eq!(output.len(), 9 * TS_PACKET_SIZE);
+    }
+
+    #[test]
+    fn seamless_layout_switch_preserves_first_packet_when_continue_sync_enabled() {
+        for (first, second) in [
+            (PacketLayout::M2ts192, PacketLayout::Ts188),
+            (PacketLayout::Ts188, PacketLayout::M2ts192),
+        ] {
+            let input = [
+                stream(standard_layout(first), 0..4),
+                stream(standard_layout(second), 4..8),
+            ]
+            .concat();
+            let mut decoder = ResyncDecoder::new(ResyncConfig {
+                continue_sync: true,
+                ..ResyncConfig::default()
+            })
+            .expect("decoder");
+            let mut output = Vec::new();
+            decoder.push(&input, &mut output).expect("seamless switch");
+            assert_eq!(decoder.detected_layout(), Some(second));
+            assert_eq!(output.len(), 8 * TS_PACKET_SIZE);
+            for (index, packet) in output.chunks_exact(TS_PACKET_SIZE).enumerate() {
+                assert_eq!(packet[3] & 0x0F, index as u8);
+            }
+        }
+    }
+
+    #[test]
+    fn push_after_lost_sync_on_full_buffer_does_not_falsely_stall() {
+        let layout = standard_layout(PacketLayout::Ts188);
+        let max_buffer_size = layout.confirmation_bytes();
+        let mut decoder = ResyncDecoder::new(ResyncConfig {
+            layout: PacketLayout::Ts188,
+            max_buffer_size,
+            continue_sync: false,
+        })
+        .expect("decoder");
+        let mut output = Vec::new();
+        decoder
+            .push(&stream(layout, 0..4), &mut output)
+            .expect("lock on Ts188");
+        assert_eq!(decoder.detected_layout(), Some(PacketLayout::Ts188));
+
+        let corrupt = vec![0x00; max_buffer_size];
+        assert_eq!(
+            decoder.push(&corrupt, &mut output),
+            Err(ResyncError::LostSynchronization {
+                layout: PacketLayout::Ts188,
+            })
+        );
+        assert_eq!(decoder.buffered_len(), max_buffer_size);
+        assert!(!decoder.is_stalled());
+
+        assert_eq!(
+            decoder.push(&[0x47], &mut output),
+            Err(ResyncError::LostSynchronization {
+                layout: PacketLayout::Ts188,
+            })
+        );
+        assert!(!decoder.is_stalled());
     }
 
     #[test]

@@ -772,3 +772,21 @@ fn analyzer_preserves_shared_pmt_pid_and_ignores_malformed_ca_descriptors() {
     assert!(service.ca_descriptors[0].program_level);
     assert_eq!(service.ca_descriptors[0].elementary_pid, None);
 }
+
+#[test]
+fn context_accepts_dtmb_and_rejects_out_of_range_standards() {
+    let _lock = native_test_lock();
+    let report = Report::null().expect("report");
+    let mut context = DuckContext::new(report).expect("context");
+    let ctx = Rc::get_mut(&mut context).expect("unique context");
+
+    ctx.reset_standards(Standards::DTMB).expect("set DTMB");
+    assert_eq!(ctx.standards().expect("query DTMB"), Standards::DTMB);
+    assert!(matches!(
+        ctx.add_standards(Standards(0x0001_0000)),
+        Err(rustduck_core::Error::InvalidArgument {
+            field: "standards",
+            ..
+        })
+    ));
+}

@@ -41,3 +41,15 @@ pub fn link_search(path: &Path) -> String {
 pub fn rpath(path: &Path) -> String {
     format!("cargo:rustc-link-arg=-Wl,-rpath,{}", path.display())
 }
+
+pub fn checked_rpath(variable: &str, path: &Path) -> Result<String, String> {
+    let text = path.to_str().ok_or_else(|| {
+        format!("{variable} must be valid UTF-8; select a plain installation path")
+    })?;
+    if text.contains(',') {
+        return Err(format!(
+            "{variable} contains a comma, which splits -Wl,-rpath linker arguments; select a comma-free installation path"
+        ));
+    }
+    Ok(rpath(path))
+}

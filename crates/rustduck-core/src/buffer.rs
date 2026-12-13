@@ -38,7 +38,6 @@ pub(crate) fn decode_utf16(operation: &'static str, bytes: &[u8]) -> crate::Resu
     }
     let units = chunks
         .map(|chunk| u16::from_ne_bytes([chunk[0], chunk[1]]))
-        .skip_while(|unit| *unit == 0xfeff)
         .collect::<Vec<_>>();
     String::from_utf16(&units).map_err(|_| crate::Error::NativeFailure { operation })
 }

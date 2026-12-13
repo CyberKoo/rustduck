@@ -33,7 +33,7 @@ undefined behavior. Use `LogCallbackUtf16`, `PluginCallbackUtf16`, and the
 - Build-selection paths and `tsconfig` values reject control characters before
   the build emits line-based Cargo directives.
 - The build rejects other TSDuck versions, emits the version constants used by
-  `raw`, and writes a per-profile `compile_commands.json`.
+  `raw`, and writes `compile_commands.json` into Cargo's `OUT_DIR`.
 
 ## Native source manifest
 
