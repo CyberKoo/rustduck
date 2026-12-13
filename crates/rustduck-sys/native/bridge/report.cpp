@@ -6,8 +6,29 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <type_traits>
+
+namespace {
+
+void destroy_raw_report(void *report, bool owned, bool asynchronous,
+                        bool terminated) noexcept {
+  if (asynchronous && !terminated) {
+    try {
+      tspyTerminateAsyncReport(report);
+    } catch (...) {
+    }
+  }
+  if (owned) {
+    try {
+      tspyDeleteReport(report);
+    } catch (...) {
+    }
+  }
+}
+
+} // namespace
 
 // The shared state owns termination as well as allocation, so dependent native
 // objects keep an asynchronous report live until their own deletion completes.
@@ -15,7 +36,8 @@ struct RustDuckReportState final {
   RustDuckReportState(void *report, bool owned, bool asynchronous) noexcept
       : report(report), owned(owned), asynchronous(asynchronous) {}
 
-  void terminate() noexcept {
+  void terminate() {
+    std::lock_guard lock(mutex);
     if (asynchronous && !terminated) {
       tspyTerminateAsyncReport(report);
       terminated = true;
@@ -23,12 +45,10 @@ struct RustDuckReportState final {
   }
 
   ~RustDuckReportState() noexcept {
-    terminate();
-    if (owned) {
-      tspyDeleteReport(report);
-    }
+    destroy_raw_report(report, owned, asynchronous, terminated);
   }
 
+  std::mutex mutex;
   void *report;
   bool owned;
   bool asynchronous;
@@ -45,12 +65,7 @@ std::unique_ptr<RustDuckReport> make_report(void *report, bool owned,
   try {
     return std::make_unique<RustDuckReport>(report, owned, asynchronous);
   } catch (...) {
-    if (asynchronous) {
-      tspyTerminateAsyncReport(report);
-    }
-    if (owned) {
-      tspyDeleteReport(report);
-    }
+    destroy_raw_report(report, owned, asynchronous, false);
     throw;
   }
 }
@@ -81,7 +96,7 @@ void *RustDuckReport::raw() const noexcept { return state_->report; }
 
 std::shared_ptr<void> RustDuckReport::retain() const noexcept { return state_; }
 
-void RustDuckReport::terminate() noexcept { state_->terminate(); }
+void RustDuckReport::terminate() { state_->terminate(); }
 
 RustDuckReport::~RustDuckReport() noexcept = default;
 
@@ -119,8 +134,8 @@ void rustduck_report_set_max_severity(RustDuckReport &report, int severity) {
 
 void rustduck_report_log(const RustDuckReport &report, int severity,
                          rust::Slice<const std::uint8_t> message) {
-  tspyLogReport(report.raw(), severity, rustduck::utf16_data(message),
-                rustduck::utf16_size(message));
+  const rustduck::AlignedUtf16 aligned(message);
+  tspyLogReport(report.raw(), severity, aligned.data(), aligned.size());
 }
 
 void rustduck_report_terminate(RustDuckReport &report) { report.terminate(); }

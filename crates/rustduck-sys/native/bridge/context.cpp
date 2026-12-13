@@ -46,9 +46,9 @@ rustduck_context_new(const RustDuckReport &report) {
 
 bool rustduck_context_set_default_charset(
     RustDuckDuckContext &context, rust::Slice<const std::uint8_t> charset) {
-  return tspyDuckContextSetDefaultCharset(context.raw(),
-                                          rustduck::utf16_data(charset),
-                                          rustduck::utf16_size(charset));
+  const rustduck::AlignedUtf16 aligned(charset);
+  return tspyDuckContextSetDefaultCharset(context.raw(), aligned.data(),
+                                          aligned.size());
 }
 
 void rustduck_context_set_default_cas_id(RustDuckDuckContext &context,
@@ -82,6 +82,7 @@ void rustduck_context_set_time_reference_offset(RustDuckDuckContext &context,
 
 bool rustduck_context_set_time_reference(RustDuckDuckContext &context,
                                          rust::Slice<const std::uint8_t> name) {
-  return tspyDuckContextSetTimeReference(
-      context.raw(), rustduck::utf16_data(name), rustduck::utf16_size(name));
+  const rustduck::AlignedUtf16 aligned(name);
+  return tspyDuckContextSetTimeReference(context.raw(), aligned.data(),
+                                         aligned.size());
 }

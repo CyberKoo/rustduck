@@ -20,11 +20,13 @@ public:
 
   void *raw() const noexcept;
   void retain_handler(const RustDuckMemoryHandler &handler);
+  void set_active(bool active) noexcept;
 
 private:
   // Reverse member destruction joins/deletes the switcher before handlers.
   std::vector<std::shared_ptr<void>> handlers_;
   std::shared_ptr<void> switcher_;
+  bool active_ = false;
 };
 
 std::unique_ptr<RustDuckInputSwitcher>
@@ -33,6 +35,7 @@ void rustduck_input_switcher_register_input(
     RustDuckInputSwitcher &switcher, const RustDuckMemoryHandler &handler);
 void rustduck_input_switcher_register_output(
     RustDuckInputSwitcher &switcher, const RustDuckMemoryHandler &handler);
+void rustduck_input_switcher_prepare_memory();
 bool rustduck_input_switcher_start(RustDuckInputSwitcher &switcher,
                                    const RustDuckInputSwitcherConfig &config);
 void rustduck_input_switcher_stop(RustDuckInputSwitcher &switcher);

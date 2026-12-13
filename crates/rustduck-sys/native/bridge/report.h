@@ -17,7 +17,7 @@ public:
 
   void *raw() const noexcept;
   std::shared_ptr<void> retain() const noexcept;
-  void terminate() noexcept;
+  void terminate();
 
 private:
   std::shared_ptr<RustDuckReportState> state_;

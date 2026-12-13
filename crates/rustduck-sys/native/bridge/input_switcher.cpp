@@ -1,5 +1,6 @@
 #include "rustduck-sys/native/bridge/input_switcher.h"
 
+#include "rustduck-sys/native/bridge/memory_plugins.h"
 #include "rustduck-sys/native/bridge/test_hooks.h"
 #include "rustduck-sys/native/tspy.h"
 #include "rustduck-sys/src/bridge.rs.h"
@@ -21,29 +22,35 @@ long checked_long(std::int64_t value) {
   return static_cast<long>(value);
 }
 
-const std::uint8_t *buffer_data(const rust::Vec<std::uint8_t> &buffer) {
-  return buffer.empty() ? nullptr : buffer.data();
-}
-
-void validate_utf16(const rust::Vec<std::uint8_t> &buffer) {
-  if (buffer.size() % sizeof(std::uint16_t) != 0) {
-    throw std::invalid_argument("input switcher UTF-16 buffer is not aligned");
-  }
-}
-
 } // namespace
 
 RustDuckInputSwitcher::RustDuckInputSwitcher(
     std::shared_ptr<void> switcher) noexcept
     : switcher_(std::move(switcher)) {}
 
-RustDuckInputSwitcher::~RustDuckInputSwitcher() noexcept = default;
+RustDuckInputSwitcher::~RustDuckInputSwitcher() noexcept {
+  if (active_) {
+    try {
+      tspyStopInputSwitcher(switcher_.get());
+    } catch (...) {
+    }
+    try {
+      tspyWaitInputSwitcher(switcher_.get());
+    } catch (...) {
+    }
+    active_ = false;
+  }
+}
 
 void *RustDuckInputSwitcher::raw() const noexcept { return switcher_.get(); }
 
 void RustDuckInputSwitcher::retain_handler(
     const RustDuckMemoryHandler &handler) {
   handlers_.push_back(handler.retain());
+}
+
+void RustDuckInputSwitcher::set_active(bool active) noexcept {
+  active_ = active;
 }
 
 std::unique_ptr<RustDuckInputSwitcher>
@@ -76,13 +83,18 @@ void rustduck_input_switcher_register_output(
   tspyPluginEventHandlerRegisterOutput(switcher.raw(), handler.raw());
 }
 
+void rustduck_input_switcher_prepare_memory() {
+  rustduck_test_maybe_fail(RustDuckFailurePoint::SwitcherRegisterHandler);
+  rustduck_memory_plugins_ensure_registered();
+}
+
 bool rustduck_input_switcher_start(RustDuckInputSwitcher &switcher,
                                    const RustDuckInputSwitcherConfig &config) {
   rustduck_test_maybe_fail(RustDuckFailurePoint::SwitcherStart);
-  validate_utf16(config.plugins);
-  validate_utf16(config.event_command);
-  validate_utf16(config.event_udp_address);
-  validate_utf16(config.event_local_address);
+  const rustduck::AlignedUtf16 plugins(config.plugins);
+  const rustduck::AlignedUtf16 event_command(config.event_command);
+  const rustduck::AlignedUtf16 event_udp_address(config.event_udp_address);
+  const rustduck::AlignedUtf16 event_local_address(config.event_local_address);
   const tspyInputSwitcherArgs args{
       config.fast_switch ? 1L : 0L,
       config.delayed_switch ? 1L : 0L,
@@ -97,18 +109,22 @@ bool rustduck_input_switcher_start(RustDuckInputSwitcher &switcher,
       checked_long(config.sock_buffer),
       checked_long(config.remote_server_port),
       checked_long(config.receive_timeout),
-      const_cast<std::uint8_t *>(buffer_data(config.plugins)),
-      config.plugins.size(),
-      const_cast<std::uint8_t *>(buffer_data(config.event_command)),
-      config.event_command.size(),
-      const_cast<std::uint8_t *>(buffer_data(config.event_udp_address)),
-      config.event_udp_address.size(),
+      plugins.mutable_data(),
+      plugins.size(),
+      event_command.mutable_data(),
+      event_command.size(),
+      event_udp_address.mutable_data(),
+      event_udp_address.size(),
       checked_long(config.event_udp_port),
-      const_cast<std::uint8_t *>(buffer_data(config.event_local_address)),
-      config.event_local_address.size(),
+      event_local_address.mutable_data(),
+      event_local_address.size(),
       checked_long(config.event_ttl),
   };
-  return tspyStartInputSwitcher(switcher.raw(), &args);
+  const bool started = tspyStartInputSwitcher(switcher.raw(), &args);
+  if (started) {
+    switcher.set_active(true);
+  }
+  return started;
 }
 
 void rustduck_input_switcher_stop(RustDuckInputSwitcher &switcher) {
@@ -117,4 +133,5 @@ void rustduck_input_switcher_stop(RustDuckInputSwitcher &switcher) {
 
 void rustduck_input_switcher_wait(RustDuckInputSwitcher &switcher) {
   tspyWaitInputSwitcher(switcher.raw());
+  switcher.set_active(false);
 }

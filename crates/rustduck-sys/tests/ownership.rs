@@ -276,6 +276,26 @@ fn exercise(case: &str) {
             }
             assert!(WRITEBACK_FAILURES.load(Ordering::SeqCst) > 0);
         }
+        "drop_running_processor_terminates_without_hang" => {
+            let mut processor = ffi::rustduck_processor_new(&report).expect("processor");
+            drop(report);
+            let config = processor_config(&["test", "-I", "null", "-O", "drop"]);
+            assert!(
+                ffi::rustduck_processor_start(processor.pin_mut(), &config)
+                    .expect("start running processor")
+            );
+            drop(processor);
+        }
+        "drop_running_switcher_terminates_without_hang" => {
+            let mut switcher = ffi::rustduck_input_switcher_new(&report).expect("switcher");
+            drop(report);
+            let config = switcher_config(&["test", "-I", "null", "-O", "drop"]);
+            assert!(
+                ffi::rustduck_input_switcher_start(switcher.pin_mut(), &config)
+                    .expect("start running switcher")
+            );
+            drop(switcher);
+        }
         _ => panic!("unknown ownership case"),
     }
 }
@@ -307,6 +327,8 @@ fn native_dependencies_outlive_bridge_handles() {
         "processor_handlers",
         "switcher_handlers",
         "processor_writeback_panic_is_contained",
+        "drop_running_processor_terminates_without_hang",
+        "drop_running_switcher_terminates_without_hang",
     ] {
         let output = Command::new(std::env::current_exe().expect("test executable"))
             .args([

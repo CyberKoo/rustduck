@@ -61,7 +61,7 @@ fn input_plugins(
             SwitcherInput::Native(plugin) => Ok(plugin.clone()),
             SwitcherInput::Memory(_) => bindings
                 .next()
-                .map(|binding| memory_plugin(binding.event_code()))
+                .map(|binding| PluginOptions::memory(binding.event_code()))
                 .ok_or(Error::CallbackProtocol {
                     operation: "InputSwitcher::input_binding",
                 }),
@@ -76,18 +76,11 @@ fn output_plugin(
     match (&config.output, binding) {
         (Some(SwitcherOutput::Native(plugin)), _) => Ok(Some(plugin.clone())),
         (Some(SwitcherOutput::Memory(_)), Some(binding)) => {
-            Ok(Some(memory_plugin(binding.event_code())))
+            Ok(Some(PluginOptions::memory(binding.event_code())))
         }
         (None, None) => Ok(None),
         _ => Err(Error::CallbackProtocol {
             operation: "InputSwitcher::output_binding",
         }),
     }
-}
-
-fn memory_plugin(event_code: u32) -> PluginOptions {
-    PluginOptions::new(
-        "memory",
-        ["--event-code".to_owned(), event_code.to_string()],
-    )
 }

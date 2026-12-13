@@ -46,7 +46,7 @@ fn input_plugin(
     match (&config.input, binding) {
         (Some(ProcessorInput::Native(plugin)), _) => Ok(Some(plugin.clone())),
         (Some(ProcessorInput::Memory(_)), Some(binding)) => {
-            Ok(Some(memory_plugin(binding.event_code())))
+            Ok(Some(PluginOptions::memory(binding.event_code())))
         }
         (None, None) => Ok(None),
         _ => Err(Error::CallbackProtocol {
@@ -62,18 +62,11 @@ fn output_plugin(
     match (&config.output, binding) {
         (Some(ProcessorOutput::Native(plugin)), _) => Ok(Some(plugin.clone())),
         (Some(ProcessorOutput::Memory(_)), Some(binding)) => {
-            Ok(Some(memory_plugin(binding.event_code())))
+            Ok(Some(PluginOptions::memory(binding.event_code())))
         }
         (None, None) => Ok(None),
         _ => Err(Error::CallbackProtocol {
             operation: "TSProcessor::output_binding",
         }),
     }
-}
-
-fn memory_plugin(event_code: u32) -> PluginOptions {
-    PluginOptions::new(
-        "memory",
-        ["--event-code".to_owned(), event_code.to_string()],
-    )
 }

@@ -1,4 +1,4 @@
-use rustduck_sys::bridge::ffi;
+use rustduck_sys::bridge::{self, ffi};
 
 fn analyzer() -> cxx::UniquePtr<ffi::RustDuckTSAnalyzer> {
     let report = ffi::rustduck_report_null().expect("null report");
@@ -7,6 +7,56 @@ fn analyzer() -> cxx::UniquePtr<ffi::RustDuckTSAnalyzer> {
     drop(context);
     drop(report);
     analyzer
+}
+
+fn memory_dispatcher_a(
+    _: u32,
+    _: &[u8],
+    _: &[u8],
+    _: usize,
+    _: bool,
+    _: u8,
+) -> ffi::RustDuckMemoryCallbackResult {
+    ffi::RustDuckMemoryCallbackResult {
+        ok: true,
+        data: Vec::new(),
+    }
+}
+
+fn memory_dispatcher_b(
+    _: u32,
+    _: &[u8],
+    _: &[u8],
+    _: usize,
+    _: bool,
+    _: u8,
+) -> ffi::RustDuckMemoryCallbackResult {
+    ffi::RustDuckMemoryCallbackResult {
+        ok: false,
+        data: Vec::new(),
+    }
+}
+
+fn writeback_reporter_a(_: u32) {}
+
+fn writeback_reporter_b(_: u32) {
+    std::hint::black_box(1usize);
+}
+
+fn report_dispatcher_a(_: i32, _: &[u8], _: bool) {}
+
+fn report_dispatcher_b(_: i32, _: &[u8], _: bool) {
+    std::hint::black_box(2usize);
+}
+
+fn unaligned_utf16(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xAA];
+    bytes.extend(
+        std::iter::once(0xfeffu16)
+            .chain(text.encode_utf16())
+            .flat_map(u16::to_ne_bytes),
+    );
+    bytes
 }
 
 #[test]
@@ -33,4 +83,74 @@ fn analyzer_rejects_out_of_domain_confidence_and_unaligned_packets() {
         );
     }
     assert!(ffi::rustduck_analyzer_feed(analyzer.pin_mut(), &[0; 187]).is_err());
+}
+
+#[test]
+fn section_file_rejects_out_of_domain_crc_validation_mode() {
+    let report = ffi::rustduck_report_null().expect("null report");
+    let context = ffi::rustduck_context_new(&report).expect("context");
+    let mut sections = ffi::rustduck_section_file_new(&context).expect("section file");
+
+    for invalid in [i32::MIN, -1, 3, 42, i32::MAX] {
+        assert!(
+            ffi::rustduck_section_file_set_crc_validation(sections.pin_mut(), invalid).is_err(),
+            "CRC mode {invalid} must be rejected"
+        );
+    }
+    for valid in [0, 1, 2] {
+        ffi::rustduck_section_file_set_crc_validation(sections.pin_mut(), valid)
+            .expect("valid CRC mode");
+    }
+}
+
+#[test]
+fn utf16_bridge_accepts_unaligned_even_slices_and_rejects_odd_slices() {
+    let report = ffi::rustduck_report_null().expect("null report");
+    let mut context = ffi::rustduck_context_new(&report).expect("context");
+
+    let message = unaligned_utf16("unaligned-log");
+    assert_eq!(message[1..].as_ptr() as usize % align_of::<u16>(), 1);
+    ffi::rustduck_report_log(&report, -1, &message[1..]).expect("unaligned even UTF-16 log");
+    assert!(ffi::rustduck_report_log(&report, -1, &message[1..4]).is_err());
+
+    let charset = unaligned_utf16("UTF-8");
+    assert!(
+        ffi::rustduck_context_set_default_charset(context.pin_mut(), &charset[1..])
+            .expect("unaligned UTF-16 charset")
+    );
+    assert!(ffi::rustduck_context_set_default_charset(context.pin_mut(), &charset[1..4]).is_err());
+
+    let monitor = ffi::rustduck_system_monitor_new(&report, &[]).expect("default monitor");
+    drop(monitor);
+    assert!(ffi::rustduck_system_monitor_new(&report, &message[1..4]).is_err());
+}
+
+#[test]
+fn install_dispatchers_reject_mismatched_handlers() {
+    assert!(bridge::install_memory_callback_dispatcher(
+        memory_dispatcher_a,
+        writeback_reporter_a
+    ));
+    assert!(bridge::install_memory_callback_dispatcher(
+        memory_dispatcher_a,
+        writeback_reporter_a
+    ));
+    assert!(!bridge::install_memory_callback_dispatcher(
+        memory_dispatcher_b,
+        writeback_reporter_a
+    ));
+    assert!(!bridge::install_memory_callback_dispatcher(
+        memory_dispatcher_a,
+        writeback_reporter_b
+    ));
+
+    assert!(bridge::install_report_callback_dispatcher(
+        report_dispatcher_a
+    ));
+    assert!(bridge::install_report_callback_dispatcher(
+        report_dispatcher_a
+    ));
+    assert!(!bridge::install_report_callback_dispatcher(
+        report_dispatcher_b
+    ));
 }

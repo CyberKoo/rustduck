@@ -82,7 +82,15 @@ rustduck_section_file_tables_count(const RustDuckSectionFile &section_file) {
 
 void rustduck_section_file_set_crc_validation(RustDuckSectionFile &section_file,
                                               std::int32_t mode) {
-  tspySectionFileSetCRCValidation(section_file.raw(), mode);
+  switch (mode) {
+  case 0:
+  case 1:
+  case 2:
+    tspySectionFileSetCRCValidation(section_file.raw(), mode);
+    return;
+  default:
+    throw std::invalid_argument("invalid CRC validation mode");
+  }
 }
 
 bool rustduck_section_file_load_binary_buffer(
@@ -114,35 +122,37 @@ rustduck_section_file_to_binary(const RustDuckSectionFile &section_file) {
 
 bool rustduck_section_file_load_binary(RustDuckSectionFile &section_file,
                                        rust::Slice<const std::uint8_t> path) {
-  return tspySectionFileLoadBinary(section_file.raw(),
-                                   rustduck::utf16_data(path),
-                                   rustduck::utf16_size(path));
+  const rustduck::AlignedUtf16 aligned(path);
+  return tspySectionFileLoadBinary(section_file.raw(), aligned.data(),
+                                   aligned.size());
 }
 
 bool rustduck_section_file_save_binary(const RustDuckSectionFile &section_file,
                                        rust::Slice<const std::uint8_t> path) {
-  return tspySectionFileSaveBinary(section_file.raw(),
-                                   rustduck::utf16_data(path),
-                                   rustduck::utf16_size(path));
+  const rustduck::AlignedUtf16 aligned(path);
+  return tspySectionFileSaveBinary(section_file.raw(), aligned.data(),
+                                   aligned.size());
 }
 
 bool rustduck_section_file_load_xml(RustDuckSectionFile &section_file,
                                     rust::Slice<const std::uint8_t> source) {
-  return tspySectionFileLoadXML(section_file.raw(),
-                                rustduck::utf16_data(source),
-                                rustduck::utf16_size(source));
+  const rustduck::AlignedUtf16 aligned(source);
+  return tspySectionFileLoadXML(section_file.raw(), aligned.data(),
+                                aligned.size());
 }
 
 bool rustduck_section_file_save_xml(const RustDuckSectionFile &section_file,
                                     rust::Slice<const std::uint8_t> path) {
-  return tspySectionFileSaveXML(section_file.raw(), rustduck::utf16_data(path),
-                                rustduck::utf16_size(path));
+  const rustduck::AlignedUtf16 aligned(path);
+  return tspySectionFileSaveXML(section_file.raw(), aligned.data(),
+                                aligned.size());
 }
 
 bool rustduck_section_file_save_json(const RustDuckSectionFile &section_file,
                                      rust::Slice<const std::uint8_t> path) {
-  return tspySectionFileSaveJSON(section_file.raw(), rustduck::utf16_data(path),
-                                 rustduck::utf16_size(path));
+  const rustduck::AlignedUtf16 aligned(path);
+  return tspySectionFileSaveJSON(section_file.raw(), aligned.data(),
+                                 aligned.size());
 }
 
 rust::Vec<std::uint8_t>

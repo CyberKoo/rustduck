@@ -1,5 +1,7 @@
 //! Typed TSDuck plugin specifications and shared UTF-16 serialization.
 
+use rustduck_sys::bridge::ffi;
+
 use crate::{Error, Result};
 
 /// One TSDuck plugin name and its command-line arguments.
@@ -26,13 +28,24 @@ impl PluginOptions {
         Self::new(name, std::iter::empty::<String>())
     }
 
+    pub(crate) fn memory(event_code: u32) -> Self {
+        Self::new(
+            ffi::rustduck_memory_plugin_name(),
+            ["--event-code".to_owned(), event_code.to_string()],
+        )
+    }
+
     pub(crate) fn append_to(&self, values: &mut Vec<String>) {
         values.push(self.name.clone());
         values.extend(self.arguments.iter().cloned());
     }
 
     pub(crate) fn validate_not_memory(&self, field: &'static str) -> Result<()> {
-        if self.name.eq_ignore_ascii_case("memory") {
+        if self.name.eq_ignore_ascii_case("memory")
+            || self
+                .name
+                .eq_ignore_ascii_case(ffi::rustduck_memory_plugin_name())
+        {
             return Err(Error::InvalidArgument {
                 field,
                 message: "use the typed memory endpoint variant for the memory plugin".to_owned(),

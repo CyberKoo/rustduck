@@ -84,14 +84,29 @@ in-flight requests have stopped. Make shutdown order explicit in fields,
 guards, `Drop`, or termination methods.
 
 Processor, switcher, analyzer, and monitor owners are `!Send + !Sync`.
-`try_wait` executes as an owner-thread state probe.
+Because TSDuck 3.44 `ts::TSProcessor::isStarted()` remains true until
+`waitForTermination()` completes, `RustDuckTSProcessor` runs
+`tspyWaitTSProcessor` on an internal native waiter thread started after
+`tspyStartTSProcessor` succeeds. `try_wait` probes that waiter's completion
+state on the owner thread and joins the finished waiter immediately when
+processing has stopped; `wait_for_termination` and `Drop` join the waiter
+before releasing the native processor.
 
 `AbortToken` is the narrow exception: it is a cloneable, request-only shared
-native token. It may request abort across threads, ignores requests after close,
-serializes against owner deletion, and drains in-flight requests before the
-processor is freed. Its public surface contains only the infallible, best-effort
-`request`. Wait, start, and deletion remain processor-owner operations, and the
-processor remains `!Send`.
+native token. It may request abort across threads before start, during start,
+or while running; early requests stay sticky through startup, startup-phase
+requests defer native abort until `tspyStartTSProcessor` finishes, running
+requests dispatch `tspyAbortTSProcessor` at most once, and post-finish or
+post-close requests are ignored. Owner teardown closes the token and drains
+in-flight requests before joining the waiter and freeing the processor. Its
+public surface contains only the infallible, best-effort `request`. Wait,
+start, and deletion remain processor-owner operations, and the processor
+remains `!Send`.
+
+Memory endpoints execute through private C++ `ts::InputPlugin` and
+`ts::OutputPlugin` adapters registered in `ts::PluginRepository` instead of
+TSDuck's event-handler registry, avoiding the host-wide
+`PluginEventHandlerRegistry` mutex across blocking queue operations.
 
 ## Review evidence
 

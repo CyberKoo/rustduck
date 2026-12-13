@@ -19,13 +19,9 @@ std::unique_ptr<RustDuckSystemMonitor>
 rustduck_system_monitor_new(const RustDuckReport &report,
                             rust::Slice<const std::uint8_t> config) {
   rustduck_test_maybe_fail(RustDuckFailurePoint::MonitorConstruct);
-  if (config.size() % sizeof(std::uint16_t) != 0) {
-    throw std::invalid_argument(
-        "system monitor configuration is not UTF-16 aligned");
-  }
+  const rustduck::AlignedUtf16 aligned(config);
   auto monitor = std::shared_ptr<void>(
-      tspyNewSystemMonitor(report.raw(), rustduck::utf16_data(config),
-                           config.size()),
+      tspyNewSystemMonitor(report.raw(), aligned.data(), aligned.size()),
       [report = report.retain()](void *pointer) {
         if (pointer != nullptr) {
           tspyDeleteSystemMonitor(pointer);

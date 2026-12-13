@@ -24,13 +24,13 @@ pub type MemoryCallbackErrorReporter = fn(u32);
 /// Pure-Rust dispatcher installed by the safe facade for report forwarding.
 pub type ReportCallbackDispatcher = fn(i32, &[u8], bool);
 
-static MEMORY_CALLBACK_DISPATCHER: OnceLock<MemoryCallbackDispatcher> = OnceLock::new();
-static MEMORY_CALLBACK_ERROR_REPORTER: OnceLock<MemoryCallbackErrorReporter> = OnceLock::new();
+static MEMORY_CALLBACK_HANDLERS: OnceLock<(MemoryCallbackDispatcher, MemoryCallbackErrorReporter)> =
+    OnceLock::new();
 static REPORT_CALLBACK_DISPATCHER: OnceLock<ReportCallbackDispatcher> = OnceLock::new();
 
 /// Installs the process-wide private memory dispatcher.
 ///
-/// The safe facade always supplies the same function; a mismatched second
+/// The safe facade always supplies the same function pair; a mismatched second
 /// installation is rejected rather than silently changing callback routing.
 /// `error_reporter` runs on a native callback thread. Its panics are contained
 /// before control returns to native code.
@@ -38,15 +38,10 @@ pub fn install_memory_callback_dispatcher(
     dispatcher: MemoryCallbackDispatcher,
     error_reporter: MemoryCallbackErrorReporter,
 ) -> bool {
-    let dispatcher_matches = match MEMORY_CALLBACK_DISPATCHER.set(dispatcher) {
-        Ok(()) => true,
-        Err(existing) => std::ptr::fn_addr_eq(existing, dispatcher),
-    };
-    let reporter_matches = match MEMORY_CALLBACK_ERROR_REPORTER.set(error_reporter) {
-        Ok(()) => true,
-        Err(existing) => std::ptr::fn_addr_eq(existing, error_reporter),
-    };
-    dispatcher_matches && reporter_matches
+    let (existing_dispatcher, existing_reporter) =
+        MEMORY_CALLBACK_HANDLERS.get_or_init(|| (dispatcher, error_reporter));
+    std::ptr::fn_addr_eq(*existing_dispatcher, dispatcher)
+        && std::ptr::fn_addr_eq(*existing_reporter, error_reporter)
 }
 
 /// Installs the process-wide private report callback dispatcher.
@@ -54,14 +49,12 @@ pub fn install_memory_callback_dispatcher(
 /// The safe facade always supplies the same function; a mismatched second
 /// installation is rejected rather than silently changing callback routing.
 pub fn install_report_callback_dispatcher(dispatcher: ReportCallbackDispatcher) -> bool {
-    match REPORT_CALLBACK_DISPATCHER.set(dispatcher) {
-        Ok(()) => true,
-        Err(existing) => std::ptr::fn_addr_eq(existing, dispatcher),
-    }
+    let existing = REPORT_CALLBACK_DISPATCHER.get_or_init(|| dispatcher);
+    std::ptr::fn_addr_eq(*existing, dispatcher)
 }
 
 fn rustduck_memory_callback_writeback_failure(event_code: u32) {
-    let Some(reporter) = MEMORY_CALLBACK_ERROR_REPORTER.get() else {
+    let Some((_, reporter)) = MEMORY_CALLBACK_HANDLERS.get() else {
         return;
     };
     let _ = catch_unwind(AssertUnwindSafe(|| reporter(event_code)));
@@ -75,7 +68,7 @@ fn rustduck_memory_callback(
     data_read_only: bool,
     validity: u8,
 ) -> ffi::RustDuckMemoryCallbackResult {
-    let Some(dispatcher) = MEMORY_CALLBACK_DISPATCHER.get() else {
+    let Some((dispatcher, _)) = MEMORY_CALLBACK_HANDLERS.get() else {
         return ffi::RustDuckMemoryCallbackResult {
             ok: false,
             data: Vec::new(),
@@ -230,6 +223,7 @@ pub mod ffi {
         include!("rustduck-sys/native/bridge/context.h");
         include!("rustduck-sys/native/bridge/section_file.h");
         include!("rustduck-sys/native/bridge/memory_handler.h");
+        include!("rustduck-sys/native/bridge/memory_plugins.h");
         include!("rustduck-sys/native/bridge/processor.h");
         include!("rustduck-sys/native/bridge/analyzer.h");
         include!("rustduck-sys/native/bridge/input_switcher.h");
@@ -246,6 +240,7 @@ pub mod ffi {
         type RustDuckInputSwitcher;
         type RustDuckSystemMonitor;
 
+        fn rustduck_memory_plugin_name() -> &'static str;
         fn rustduck_memory_handler_new() -> Result<UniquePtr<RustDuckMemoryHandler>>;
         fn rustduck_processor_new(
             report: &RustDuckReport,
@@ -258,6 +253,7 @@ pub mod ffi {
             processor: Pin<&mut RustDuckTSProcessor>,
             handler: &RustDuckMemoryHandler,
         ) -> Result<()>;
+        fn rustduck_processor_prepare_memory() -> Result<()>;
         fn rustduck_processor_start(
             processor: Pin<&mut RustDuckTSProcessor>,
             config: &RustDuckProcessorConfig,
@@ -300,6 +296,7 @@ pub mod ffi {
             switcher: Pin<&mut RustDuckInputSwitcher>,
             handler: &RustDuckMemoryHandler,
         ) -> Result<()>;
+        fn rustduck_input_switcher_prepare_memory() -> Result<()>;
         fn rustduck_input_switcher_start(
             switcher: Pin<&mut RustDuckInputSwitcher>,
             config: &RustDuckInputSwitcherConfig,

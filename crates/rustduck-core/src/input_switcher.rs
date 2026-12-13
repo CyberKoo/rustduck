@@ -17,13 +17,12 @@ pub use config::{InputSwitcherConfig, SwitcherInput, SwitcherOutput};
 
 /// A `!Send + !Sync` native input-switcher owner.
 ///
-/// Native deletion occurs before destruction of its report, handler, and
-/// endpoint leases because the native field is declared first. Drop stops and
-/// waits for active work before the typed native owner is deleted.
+/// Native deletion occurs before destruction of its report and endpoint leases
+/// because the native field is declared first. Drop stops and waits for active
+/// work before the typed native owner is deleted.
 pub struct InputSwitcher {
     native: cxx::UniquePtr<ffi::RustDuckInputSwitcher>,
     report: Rc<Report>,
-    handler: Option<cxx::UniquePtr<ffi::RustDuckMemoryHandler>>,
     input_bindings: Vec<MemoryInputBinding>,
     output_binding: Option<MemoryOutputBinding>,
     inputs: Vec<Arc<MemoryInput>>,
@@ -45,7 +44,6 @@ impl InputSwitcher {
         Ok(Self {
             native,
             report,
-            handler: None,
             input_bindings: Vec::new(),
             output_binding: None,
             inputs: Vec::new(),
@@ -86,18 +84,6 @@ impl InputSwitcher {
         if !inputs.is_empty() || output.is_some() {
             install_dispatcher()?;
         }
-        let handler = if !inputs.is_empty() || output.is_some() {
-            let handler = ffi::rustduck_memory_handler_new()
-                .map_err(|error| native_exception("InputSwitcher::memory_handler", error))?;
-            if handler.is_null() {
-                return Err(Error::NativeFailure {
-                    operation: "InputSwitcher::memory_handler",
-                });
-            }
-            Some(handler)
-        } else {
-            None
-        };
         let input_bindings = inputs
             .iter()
             .map(|input| input.bind())
@@ -106,7 +92,7 @@ impl InputSwitcher {
             .as_ref()
             .map(|endpoint| endpoint.bind())
             .transpose()?;
-        self.handler = handler;
+        let native_config = native_config::build(config, &input_bindings, output_binding.as_ref())?;
         self.input_bindings = input_bindings;
         self.output_binding = output_binding;
         self.inputs = inputs;
@@ -117,7 +103,6 @@ impl InputSwitcher {
             self.state = HostState::Failed;
             return Err(error);
         }
-        let native_config = self.native_config(config)?;
         let started = ffi::rustduck_input_switcher_start(self.native.pin_mut(), &native_config)
             .map_err(|error| self.fail_after_native_exception("InputSwitcher::start", error))?;
         if !started {
@@ -172,23 +157,13 @@ impl InputSwitcher {
             })
     }
 
-    fn native_config(
-        &self,
-        config: &InputSwitcherConfig,
-    ) -> Result<ffi::RustDuckInputSwitcherConfig> {
-        native_config::build(config, &self.input_bindings, self.output_binding.as_ref())
-    }
-
     fn register_memory_handlers(&mut self) -> Result<()> {
-        let Some(handler) = self.handler.as_ref() else {
-            return Ok(());
-        };
         if !self.input_bindings.is_empty() {
-            ffi::rustduck_input_switcher_register_input(self.native.pin_mut(), handler)
+            ffi::rustduck_input_switcher_prepare_memory()
                 .map_err(|error| native_exception("InputSwitcher::register_input", error))?;
         }
         if self.output_binding.is_some() {
-            ffi::rustduck_input_switcher_register_output(self.native.pin_mut(), handler)
+            ffi::rustduck_input_switcher_prepare_memory()
                 .map_err(|error| native_exception("InputSwitcher::register_output", error))?;
         }
         Ok(())

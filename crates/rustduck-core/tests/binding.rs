@@ -385,6 +385,159 @@ fn input_switcher_memory_endpoints_run_to_orderly_eof() {
 }
 
 #[test]
+fn processor_try_wait_observes_stopped_without_blocking_wait() {
+    let _lock = native_test_lock();
+    let report = Report::null().expect("report");
+    let mut processor = TSProcessor::new(report).expect("processor");
+    processor
+        .start(&ProcessorConfig {
+            input: Some(ProcessorInput::Native(rustduck_core::PluginOptions::new(
+                "null",
+                ["1"],
+            ))),
+            output: Some(ProcessorOutput::Native(
+                rustduck_core::PluginOptions::without_arguments("drop"),
+            )),
+            ..ProcessorConfig::default()
+        })
+        .expect("start");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match processor.try_wait().expect("try_wait") {
+            WaitStatus::Stopped => break,
+            WaitStatus::Pending => {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "try_wait must observe Stopped once finite native processing ends"
+                );
+                std::thread::yield_now();
+            }
+            _ => panic!("unknown wait status"),
+        }
+    }
+    assert_eq!(processor.state(), rustduck_core::HostState::Stopped);
+}
+
+fn ts_packet(pid_hi: u8, cc: u8) -> [u8; TS_PACKET_SIZE] {
+    let mut packet = [0xFF; TS_PACKET_SIZE];
+    packet[..4].copy_from_slice(&[0x47, pid_hi, 0x00, 0x10 | (cc & 0x0F)]);
+    packet
+}
+
+fn assert_live_memory_streaming(
+    pid_hi: u8,
+    start_host: impl FnOnce(
+        Arc<MemoryInput>,
+        Arc<MemoryOutput>,
+    ) -> (
+        Box<dyn FnOnce() + Send>,
+        Box<dyn FnOnce() -> Option<rustduck_core::CallbackError>>,
+    ),
+) {
+    let input = MemoryInput::new(
+        NonZeroUsize::new(2 * TS_PACKET_SIZE).expect("capacity"),
+        MemoryQueuePolicy::Backpressure,
+    )
+    .expect("input");
+    let output = MemoryOutput::new(
+        NonZeroUsize::new(2 * TS_PACKET_SIZE).expect("capacity"),
+        MemoryQueuePolicy::Backpressure,
+    )
+    .expect("output");
+
+    let packet_one = ts_packet(pid_hi, 0);
+    let packet_two = ts_packet(pid_hi, 1);
+    input.push(&packet_one).expect("push first packet");
+
+    let (cancel, finish) = start_host(Arc::clone(&input), Arc::clone(&output));
+    let (done_tx, done_rx) = mpsc::channel();
+    let watchdog = std::thread::spawn(move || {
+        if matches!(
+            done_rx.recv_timeout(std::time::Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ) {
+            cancel();
+        }
+    });
+
+    assert_eq!(
+        output.recv().expect("receive first streamed packet"),
+        Some(packet_one.to_vec())
+    );
+    input.push(&packet_two).expect("push second packet");
+    assert_eq!(
+        output.recv().expect("receive second streamed packet"),
+        Some(packet_two.to_vec())
+    );
+
+    input.close();
+    let callback_error = finish();
+    assert_eq!(output.recv().expect("eof"), None);
+    let _ = done_tx.send(());
+    watchdog.join().expect("watchdog join");
+    assert!(callback_error.is_none());
+}
+
+#[test]
+fn processor_memory_streaming_delivers_output_while_input_remains_open() {
+    let _lock = native_test_lock();
+    assert_live_memory_streaming(0x01, |input, output| {
+        let mut processor = TSProcessor::new(Report::stderr().expect("report")).expect("processor");
+        let token = processor.abort_token();
+        processor
+            .start(&ProcessorConfig {
+                buffer_size: 8 * TS_PACKET_SIZE as i64,
+                initial_input_packets: 1,
+                max_input_packets: 1,
+                max_flushed_packets: 1,
+                max_output_packets: 1,
+                input: Some(ProcessorInput::Memory(input)),
+                output: Some(ProcessorOutput::Memory(output)),
+                ..ProcessorConfig::default()
+            })
+            .expect("start");
+        (
+            Box::new(move || token.request()),
+            Box::new(move || {
+                processor.wait_for_termination().expect("wait");
+                processor.take_memory_error()
+            }),
+        )
+    });
+}
+
+#[test]
+fn input_switcher_memory_streaming_delivers_output_while_input_remains_open() {
+    let _lock = native_test_lock();
+    assert_live_memory_streaming(0x02, |input, output| {
+        let abort_input = Arc::clone(&input);
+        let abort_output = Arc::clone(&output);
+        let mut switcher = InputSwitcher::new(Report::stderr().expect("report")).expect("switcher");
+        switcher
+            .start(&InputSwitcherConfig {
+                buffered_packets: 1,
+                max_input_packets: 1,
+                max_output_packets: 1,
+                inputs: vec![SwitcherInput::Memory(input)],
+                output: Some(SwitcherOutput::Memory(output)),
+                ..InputSwitcherConfig::default()
+            })
+            .expect("start");
+        (
+            Box::new(move || {
+                abort_input.abort();
+                abort_output.abort();
+            }),
+            Box::new(move || {
+                switcher.wait_for_termination().expect("wait");
+                switcher.take_memory_error()
+            }),
+        )
+    });
+}
+
+#[test]
 fn system_monitor_runs_through_stop_and_wait() {
     let _lock = native_test_lock();
     let report = Report::null().expect("report");
