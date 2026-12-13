@@ -569,3 +569,206 @@ fn section_file_binary_io_uses_explicit_paths() {
     assert!(path.is_file());
     std::fs::remove_file(path).expect("remove test file");
 }
+
+#[test]
+fn paths_with_embedded_nul_are_rejected() {
+    let _lock = native_test_lock();
+    let report = Report::null().expect("report");
+    let context = DuckContext::new(Rc::clone(&report)).expect("context");
+    let mut sections = SectionFile::new(context).expect("section file");
+    let nul_path = std::path::Path::new("target.bin\0ignored");
+
+    assert!(matches!(
+        sections.load_binary(nul_path),
+        Err(rustduck_core::Error::InvalidArgument { field: "path", .. })
+    ));
+    assert!(matches!(
+        sections.save_binary(nul_path),
+        Err(rustduck_core::Error::InvalidArgument { field: "path", .. })
+    ));
+    assert!(matches!(
+        sections.save_xml(nul_path),
+        Err(rustduck_core::Error::InvalidArgument { field: "path", .. })
+    ));
+    assert!(matches!(
+        sections.save_json(nul_path),
+        Err(rustduck_core::Error::InvalidArgument { field: "path", .. })
+    ));
+    assert!(matches!(
+        SystemMonitor::new(
+            report,
+            Some(&rustduck_core::SystemMonitorConfig {
+                configuration_file: Some(nul_path.to_path_buf()),
+            }),
+        ),
+        Err(rustduck_core::Error::InvalidArgument {
+            field: "configuration_file",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn processor_clean_early_termination_wakes_backpressured_input_producer() {
+    let _lock = native_test_lock();
+    let input = MemoryInput::new(
+        NonZeroUsize::new(TS_PACKET_SIZE).expect("capacity"),
+        MemoryQueuePolicy::Backpressure,
+    )
+    .expect("input");
+    let producer_input = Arc::clone(&input);
+    let (result_tx, result_rx) = mpsc::channel();
+    let producer = std::thread::spawn(move || {
+        loop {
+            match producer_input.push(&ts_packet(0x03, 0)) {
+                Ok(_) => continue,
+                Err(error) => {
+                    let _ = result_tx.send(error);
+                    break;
+                }
+            }
+        }
+    });
+
+    let mut processor = TSProcessor::new(Report::null().expect("report")).expect("processor");
+    processor
+        .start(&ProcessorConfig {
+            buffer_size: 8 * TS_PACKET_SIZE as i64,
+            initial_input_packets: 1,
+            max_input_packets: 1,
+            input: Some(ProcessorInput::Memory(Arc::clone(&input))),
+            plugins: rustduck_core::PluginChain::from(vec![rustduck_core::PluginOptions::new(
+                "until",
+                ["--packets", "1"],
+            )]),
+            output: Some(ProcessorOutput::Native(
+                rustduck_core::PluginOptions::without_arguments("drop"),
+            )),
+            ..ProcessorConfig::default()
+        })
+        .expect("start");
+    processor.wait_for_termination().expect("wait");
+
+    let producer_error = result_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("clean processor termination must wake blocked input producer");
+    assert!(matches!(
+        producer_error,
+        rustduck_core::Error::QueueClosed {
+            endpoint: "MemoryInput"
+        }
+    ));
+    producer.join().expect("producer join");
+}
+
+#[test]
+fn input_switcher_mixed_native_and_memory_inputs_do_not_interfere() {
+    let _lock = native_test_lock();
+    let memory_in = MemoryInput::new(
+        NonZeroUsize::new(TS_PACKET_SIZE).expect("capacity"),
+        MemoryQueuePolicy::Backpressure,
+    )
+    .expect("input");
+    let output = MemoryOutput::new(
+        NonZeroUsize::new(2 * TS_PACKET_SIZE).expect("capacity"),
+        MemoryQueuePolicy::Backpressure,
+    )
+    .expect("output");
+    let mem_packet = ts_packet(0x04, 1);
+    memory_in.push(&mem_packet).expect("push memory packet");
+    memory_in.close();
+
+    let mut switcher = InputSwitcher::new(Report::null().expect("report")).expect("switcher");
+    switcher
+        .start(&InputSwitcherConfig {
+            buffered_packets: 1,
+            max_input_packets: 1,
+            max_output_packets: 1,
+            inputs: vec![
+                SwitcherInput::Native(rustduck_core::PluginOptions::new("null", ["1"])),
+                SwitcherInput::Memory(Arc::clone(&memory_in)),
+            ],
+            output: Some(SwitcherOutput::Memory(Arc::clone(&output))),
+            ..InputSwitcherConfig::default()
+        })
+        .expect("start");
+
+    let mut total_bytes = 0;
+    let mut saw_memory_packet = false;
+    let receiver_output = Arc::clone(&output);
+    let collector = std::thread::spawn(move || {
+        let mut chunks = Vec::new();
+        while let Some(chunk) = receiver_output.recv().expect("recv") {
+            chunks.push(chunk);
+        }
+        chunks
+    });
+    switcher.wait_for_termination().expect("wait");
+    for chunk in collector.join().expect("collector join") {
+        total_bytes += chunk.len();
+        if chunk.chunks_exact(TS_PACKET_SIZE).any(|p| p == mem_packet) {
+            saw_memory_packet = true;
+        }
+    }
+    assert_eq!(total_bytes, 2 * TS_PACKET_SIZE);
+    assert!(saw_memory_packet);
+    assert!(switcher.take_memory_error().is_none());
+}
+
+#[test]
+fn analyzer_preserves_shared_pmt_pid_and_ignores_malformed_ca_descriptors() {
+    let _lock = native_test_lock();
+    let report = Report::null().expect("report");
+    let context = DuckContext::new(report).expect("context");
+    let mut analyzer = TSAnalyzer::new(context).expect("analyzer");
+
+    // PAT v0: services 1 and 2 share PMT PID 0x100.
+    let pat_v0 = psi_packet(
+        0,
+        vec![
+            0x00, 0xB0, 0x11, // PAT, section length 17.
+            0x00, 0x01, // TS id.
+            0xC1, 0x00, 0x00, // Version 0, current.
+            0x00, 0x01, 0xE1, 0x00, // Service 1 -> PID 0x100.
+            0x00, 0x02, 0xE1, 0x00, // Service 2 -> PID 0x100.
+        ],
+    );
+    // PAT v1: service 1 removed, service 2 stays on shared PMT PID 0x100.
+    let pat_v1 = psi_packet(
+        0,
+        vec![
+            0x00, 0xB0, 0x0D, // PAT, section length 13.
+            0x00, 0x01, // TS id.
+            0xC3, 0x00, 0x00, // Version 1, current.
+            0x00, 0x02, 0xE1, 0x00, // Service 2 -> PID 0x100.
+        ],
+    );
+    // PMT for service 2 on PID 0x100: one valid CA descriptor + one truncated CA descriptor (len 2).
+    let pmt_service_2 = psi_packet(
+        0x100,
+        vec![
+            0x02, 0xB0, 0x17, // PMT, section length 23.
+            0x00, 0x02, // Service 2.
+            0xC1, 0x00, 0x00, // Version 0, current.
+            0xE1, 0x02, // PCR PID 0x102.
+            0xF0, 0x0A, // Program descriptor loop length 10.
+            0x09, 0x04, 0x12, 0x34, 0xE1, 0x23, // Valid CA: cas_id=0x1234, ca_pid=0x123.
+            0x09, 0x02, 0xAA, 0xBB, // Truncated malformed CA descriptor.
+        ],
+    );
+
+    analyzer
+        .feed(&[pat_v0, pat_v1, pmt_service_2].concat())
+        .expect("feed PAT updates and shared PMT");
+    let snapshot = analyzer.snapshot().expect("snapshot");
+    let service = snapshot
+        .services
+        .iter()
+        .find(|service| service.service_id == 2)
+        .expect("service 2 discovered");
+    assert_eq!(service.ca_descriptors.len(), 1);
+    assert_eq!(service.ca_descriptors[0].cas_id, 0x1234);
+    assert_eq!(service.ca_descriptors[0].ca_pid, 0x123);
+    assert!(service.ca_descriptors[0].program_level);
+    assert_eq!(service.ca_descriptors[0].elementary_pid, None);
+}

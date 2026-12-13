@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use rustduck_sys::bridge::ffi;
 
-use crate::buffer::encode_utf16;
+use crate::buffer::encode_utf16_path;
 use crate::error::native_exception;
 use crate::host::{invalid_state, require_state};
 use crate::{Error, HostState, Report, Result};
@@ -34,14 +34,8 @@ impl SystemMonitor {
     pub fn new(report: Rc<Report>, config: Option<&SystemMonitorConfig>) -> Result<Self> {
         let config = config
             .and_then(|config| config.configuration_file.as_ref())
-            .map(|path| {
-                path.to_str().ok_or(Error::InvalidArgument {
-                    field: "configuration_file",
-                    message: "must be valid UTF-8 for the TSDuck UTF-16 boundary".to_owned(),
-                })
-            })
+            .map(|path| encode_utf16_path("configuration_file", path))
             .transpose()?
-            .map(encode_utf16)
             .unwrap_or_default();
         let native = ffi::rustduck_system_monitor_new(report.native(), &config)
             .map_err(|error| native_exception("SystemMonitor::new", error))?;

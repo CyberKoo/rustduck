@@ -6,10 +6,28 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
 namespace rustduck {
+
+inline long checked_bounded_long(std::int64_t value, std::int64_t min_value,
+                                 std::int64_t max_value,
+                                 const char *description) {
+  if (value < min_value || value > max_value ||
+      value < std::numeric_limits<long>::min() ||
+      value > std::numeric_limits<long>::max()) {
+    throw std::invalid_argument(description);
+  }
+  return static_cast<long>(value);
+}
+
+inline long checked_non_negative_long(std::int64_t value,
+                                      const char *description) {
+  return checked_bounded_long(value, 0, std::numeric_limits<long>::max(),
+                              description);
+}
 
 // Validates that a Rust byte slice has an even UTF-16 byte length and ensures
 // the pointer passed to TSDuck's `char16_t`-aligned UTF-16 readers satisfies

@@ -20,6 +20,7 @@ impl Chunk {
 }
 
 pub(crate) struct PacketQueue {
+    capacity: usize,
     state: Mutex<State>,
     changed: Condvar,
 }
@@ -27,7 +28,6 @@ pub(crate) struct PacketQueue {
 struct State {
     chunks: VecDeque<Chunk>,
     bytes: usize,
-    capacity: usize,
     policy: MemoryQueuePolicy,
     closed: bool,
     aborted: bool,
@@ -39,10 +39,10 @@ struct State {
 impl PacketQueue {
     pub(crate) fn new(capacity: usize, policy: MemoryQueuePolicy) -> Self {
         Self {
+            capacity,
             state: Mutex::new(State {
                 chunks: VecDeque::new(),
                 bytes: 0,
-                capacity,
                 policy,
                 closed: false,
                 aborted: false,
@@ -52,6 +52,10 @@ impl PacketQueue {
             }),
             changed: Condvar::new(),
         }
+    }
+
+    pub(crate) const fn capacity(&self) -> usize {
+        self.capacity
     }
 
     pub(crate) fn push_owned(
@@ -82,7 +86,7 @@ impl PacketQueue {
         if len == 0 {
             return Ok(MemoryPushOutcome::Accepted);
         }
-        if len > state.capacity {
+        if len > self.capacity {
             return match state.policy {
                 MemoryQueuePolicy::Drop => {
                     state.dropped_bytes = state.dropped_bytes.saturating_add(len);
@@ -94,7 +98,7 @@ impl PacketQueue {
                 }),
             };
         }
-        while len > state.capacity - state.bytes {
+        while len > self.capacity - state.bytes {
             match state.policy {
                 MemoryQueuePolicy::Drop => {
                     state.dropped_bytes = state.dropped_bytes.saturating_add(len);

@@ -7,7 +7,6 @@
 
 #include <condition_variable>
 #include <exception>
-#include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -15,15 +14,6 @@
 #include <utility>
 
 namespace {
-
-long checked_long(std::int64_t value) {
-  if (value < std::numeric_limits<long>::min() ||
-      value > std::numeric_limits<long>::max()) {
-    throw std::invalid_argument(
-        "processor numeric option is outside native long range");
-  }
-  return static_cast<long>(value);
-}
 
 enum class ProcessorPhase {
   Idle,
@@ -297,20 +287,32 @@ bool rustduck_processor_start(RustDuckTSProcessor &processor,
                               const RustDuckProcessorConfig &config) {
   rustduck_test_maybe_fail(RustDuckFailurePoint::ProcessorStart);
   const rustduck::AlignedUtf16 plugins(config.plugins);
+  constexpr const char *kRangeError =
+      "processor numeric option is outside valid native range";
   const tspyTSProcessorArgs args{
-      checked_long(config.ignore_joint_termination),
-      checked_long(config.buffer_size),
-      checked_long(config.max_flushed_packets),
-      checked_long(config.max_input_packets),
-      checked_long(config.max_output_packets),
-      checked_long(config.initial_input_packets),
-      checked_long(config.add_input_stuffing_0),
-      checked_long(config.add_input_stuffing_1),
-      checked_long(config.add_start_stuffing),
-      checked_long(config.add_stop_stuffing),
-      checked_long(config.bitrate),
-      checked_long(config.bitrate_adjust_interval),
-      checked_long(config.receive_timeout),
+      rustduck::checked_non_negative_long(config.ignore_joint_termination,
+                                          kRangeError),
+      rustduck::checked_non_negative_long(config.buffer_size, kRangeError),
+      rustduck::checked_non_negative_long(config.max_flushed_packets,
+                                          kRangeError),
+      rustduck::checked_non_negative_long(config.max_input_packets,
+                                          kRangeError),
+      rustduck::checked_non_negative_long(config.max_output_packets,
+                                          kRangeError),
+      rustduck::checked_non_negative_long(config.initial_input_packets,
+                                          kRangeError),
+      rustduck::checked_non_negative_long(config.add_input_stuffing_0,
+                                          kRangeError),
+      rustduck::checked_non_negative_long(config.add_input_stuffing_1,
+                                          kRangeError),
+      rustduck::checked_non_negative_long(config.add_start_stuffing,
+                                          kRangeError),
+      rustduck::checked_non_negative_long(config.add_stop_stuffing,
+                                          kRangeError),
+      rustduck::checked_non_negative_long(config.bitrate, kRangeError),
+      rustduck::checked_non_negative_long(config.bitrate_adjust_interval,
+                                          kRangeError),
+      rustduck::checked_non_negative_long(config.receive_timeout, kRangeError),
       config.log_plugin_index ? 1L : 0L,
       plugins.mutable_data(),
       plugins.size(),

@@ -313,7 +313,7 @@ impl TSProcessor {
 
     fn finish_wait(&mut self) {
         self.abort_token.detach_endpoints();
-        self.close_memory_outputs();
+        self.close_memory_endpoints();
         self.native_shutdown_required = false;
         self.state = HostState::Stopped;
     }
@@ -350,7 +350,10 @@ impl TSProcessor {
         }
     }
 
-    fn close_memory_outputs(&self) {
+    fn close_memory_endpoints(&self) {
+        if let Some(endpoint) = &self.input {
+            endpoint.close();
+        }
         if let Some(endpoint) = &self.output {
             endpoint.close();
         }
@@ -507,6 +510,33 @@ mod tests {
                 ))),
                 ..ProcessorConfig::default()
             };
+            assert!(matches!(
+                processor.start(&config),
+                Err(Error::InvalidArgument { .. })
+            ));
+            assert_eq!(processor.state(), HostState::Created);
+        }
+    }
+
+    #[test]
+    fn rejects_negative_options_and_delimiter_in_application_name() {
+        let _lock = crate::host::native_test_lock();
+        for config in [
+            ProcessorConfig {
+                buffer_size: -1,
+                ..ProcessorConfig::default()
+            },
+            ProcessorConfig {
+                add_start_stuffing: -1,
+                ..ProcessorConfig::default()
+            },
+            ProcessorConfig {
+                application_name: "app\u{ffff}-I".to_owned(),
+                ..ProcessorConfig::default()
+            },
+        ] {
+            let mut processor =
+                TSProcessor::new(Report::null().expect("report")).expect("processor");
             assert!(matches!(
                 processor.start(&config),
                 Err(Error::InvalidArgument { .. })

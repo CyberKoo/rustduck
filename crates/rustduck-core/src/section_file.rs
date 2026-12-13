@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use rustduck_sys::bridge::ffi;
 
-use crate::buffer::{decode_utf16, encode_utf16};
+use crate::buffer::{decode_utf16, encode_utf16, encode_utf16_path};
 use crate::error::native_exception;
 use crate::{DuckContext, Error, Result};
 
@@ -95,7 +95,7 @@ impl SectionFile {
 
     /// Loads binary sections from a filesystem path.
     pub fn load_binary(&mut self, path: &Path) -> Result<()> {
-        let path = native_path(path)?;
+        let path = encode_utf16_path("path", path)?;
         ffi::rustduck_section_file_load_binary(self.native.pin_mut(), &path)
             .map_err(|error| native_exception("SectionFile::load_binary", error))?
             .then_some(())
@@ -162,7 +162,7 @@ impl SectionFile {
         operation: &'static str,
         save: fn(&ffi::RustDuckSectionFile, &[u8]) -> std::result::Result<bool, cxx::Exception>,
     ) -> Result<()> {
-        let path = native_path(path)?;
+        let path = encode_utf16_path("path", path)?;
         save(self.native(), &path)
             .map_err(|error| native_exception(operation, error))?
             .then_some(())
@@ -174,12 +174,4 @@ impl SectionFile {
             .as_ref()
             .expect("SectionFile construction rejects null owners")
     }
-}
-
-fn native_path(path: &Path) -> Result<Vec<u8>> {
-    let path = path.to_str().ok_or_else(|| Error::InvalidArgument {
-        field: "path",
-        message: "must be valid UTF-8 for TSDuck's UTF-16 file API".to_owned(),
-    })?;
-    Ok(encode_utf16(path))
 }

@@ -11,19 +11,6 @@
 #include <stdexcept>
 #include <utility>
 
-namespace {
-
-long checked_long(std::int64_t value) {
-  if (value < std::numeric_limits<long>::min() ||
-      value > std::numeric_limits<long>::max()) {
-    throw std::invalid_argument(
-        "input switcher numeric option is outside native long range");
-  }
-  return static_cast<long>(value);
-}
-
-} // namespace
-
 RustDuckInputSwitcher::RustDuckInputSwitcher(
     std::shared_ptr<void> switcher) noexcept
     : switcher_(std::move(switcher)) {}
@@ -95,30 +82,38 @@ bool rustduck_input_switcher_start(RustDuckInputSwitcher &switcher,
   const rustduck::AlignedUtf16 event_command(config.event_command);
   const rustduck::AlignedUtf16 event_udp_address(config.event_udp_address);
   const rustduck::AlignedUtf16 event_local_address(config.event_local_address);
+  constexpr const char *kRangeError =
+      "input switcher numeric option is outside valid native range";
   const tspyInputSwitcherArgs args{
       config.fast_switch ? 1L : 0L,
       config.delayed_switch ? 1L : 0L,
       config.terminate ? 1L : 0L,
       config.reuse_port ? 1L : 0L,
-      checked_long(config.first_input),
-      checked_long(config.primary_input),
-      checked_long(config.cycle_count),
-      checked_long(config.buffered_packets),
-      checked_long(config.max_input_packets),
-      checked_long(config.max_output_packets),
-      checked_long(config.sock_buffer),
-      checked_long(config.remote_server_port),
-      checked_long(config.receive_timeout),
+      rustduck::checked_non_negative_long(config.first_input, kRangeError),
+      rustduck::checked_bounded_long(
+          config.primary_input, -1, std::numeric_limits<long>::max(),
+          kRangeError),
+      rustduck::checked_non_negative_long(config.cycle_count, kRangeError),
+      rustduck::checked_non_negative_long(config.buffered_packets, kRangeError),
+      rustduck::checked_non_negative_long(config.max_input_packets,
+                                          kRangeError),
+      rustduck::checked_non_negative_long(config.max_output_packets,
+                                          kRangeError),
+      rustduck::checked_non_negative_long(config.sock_buffer, kRangeError),
+      rustduck::checked_bounded_long(config.remote_server_port, 0, 65535,
+                                     kRangeError),
+      rustduck::checked_non_negative_long(config.receive_timeout, kRangeError),
       plugins.mutable_data(),
       plugins.size(),
       event_command.mutable_data(),
       event_command.size(),
       event_udp_address.mutable_data(),
       event_udp_address.size(),
-      checked_long(config.event_udp_port),
+      rustduck::checked_bounded_long(config.event_udp_port, 0, 65535,
+                                     kRangeError),
       event_local_address.mutable_data(),
       event_local_address.size(),
-      checked_long(config.event_ttl),
+      rustduck::checked_bounded_long(config.event_ttl, 0, 255, kRangeError),
   };
   const bool started = tspyStartInputSwitcher(switcher.raw(), &args);
   if (started) {

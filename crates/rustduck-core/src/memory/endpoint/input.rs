@@ -64,7 +64,7 @@ impl MemoryInput {
     pub fn dropped_bytes(&self) -> usize {
         self.inner.queue().dropped_bytes()
     }
-    /// Takes the latest private callback error.
+    /// Returns and clears the first private callback error observed since the previous call.
     pub fn take_callback_error(&self) -> Option<CallbackError> {
         take(self.inner.state())
     }

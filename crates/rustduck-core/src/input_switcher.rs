@@ -139,7 +139,7 @@ impl InputSwitcher {
         ffi::rustduck_input_switcher_wait(self.native.pin_mut()).map_err(|error| {
             self.fail_after_native_exception("InputSwitcher::wait_for_termination", error)
         })?;
-        self.close_memory_outputs();
+        self.close_memory_endpoints();
         self.native_shutdown_required = false;
         self.state = HostState::Stopped;
         Ok(())
@@ -188,7 +188,10 @@ impl InputSwitcher {
         }
     }
 
-    fn close_memory_outputs(&self) {
+    fn close_memory_endpoints(&self) {
+        for input in &self.inputs {
+            input.close();
+        }
         if let Some(output) = &self.output {
             output.close();
         }
@@ -222,6 +225,47 @@ mod tests {
             Err(Error::InvalidArgument { .. })
         ));
         assert_eq!(switcher.state(), HostState::Created);
+    }
+
+    #[test]
+    fn rejects_out_of_range_options_and_delimiter_in_application_name() {
+        let _lock = crate::host::native_test_lock();
+        let valid_inputs = vec![SwitcherInput::Native(PluginOptions::new("null", ["1"]))];
+        for config in [
+            InputSwitcherConfig {
+                first_input: -1,
+                inputs: valid_inputs.clone(),
+                ..InputSwitcherConfig::default()
+            },
+            InputSwitcherConfig {
+                primary_input: -2,
+                inputs: valid_inputs.clone(),
+                ..InputSwitcherConfig::default()
+            },
+            InputSwitcherConfig {
+                remote_server_port: 70_000,
+                inputs: valid_inputs.clone(),
+                ..InputSwitcherConfig::default()
+            },
+            InputSwitcherConfig {
+                event_ttl: 300,
+                inputs: valid_inputs.clone(),
+                ..InputSwitcherConfig::default()
+            },
+            InputSwitcherConfig {
+                application_name: "app\u{ffff}-O".to_owned(),
+                inputs: valid_inputs,
+                ..InputSwitcherConfig::default()
+            },
+        ] {
+            let mut switcher =
+                InputSwitcher::new(Report::null().expect("report")).expect("switcher");
+            assert!(matches!(
+                switcher.start(&config),
+                Err(Error::InvalidArgument { .. })
+            ));
+            assert_eq!(switcher.state(), HostState::Created);
+        }
     }
 
     #[test]

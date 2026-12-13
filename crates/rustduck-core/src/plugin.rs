@@ -4,6 +4,22 @@ use rustduck_sys::bridge::ffi;
 
 use crate::{Error, Result};
 
+const MULTISTRING_DELIMITER: char = '\u{ffff}';
+
+pub(crate) fn validate_multistring_token(field: &'static str, value: &str) -> Result<()> {
+    if value.contains(MULTISTRING_DELIMITER) {
+        return Err(Error::InvalidArgument {
+            field,
+            message: "must not contain the U+FFFF multistring delimiter".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn is_plugin_section_switch(value: &str) -> bool {
+    matches!(value, "-I" | "-P" | "-O")
+}
+
 /// One TSDuck plugin name and its command-line arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginOptions {
@@ -40,7 +56,14 @@ impl PluginOptions {
         values.extend(self.arguments.iter().cloned());
     }
 
-    pub(crate) fn validate_not_memory(&self, field: &'static str) -> Result<()> {
+    pub(crate) fn validate_native(&self, field: &'static str) -> Result<()> {
+        validate_multistring_token(field, &self.name)?;
+        if self.name.is_empty() || is_plugin_section_switch(&self.name) {
+            return Err(Error::InvalidArgument {
+                field,
+                message: "must specify a valid native plugin name".to_owned(),
+            });
+        }
         if self.name.eq_ignore_ascii_case("memory")
             || self
                 .name
@@ -50,6 +73,16 @@ impl PluginOptions {
                 field,
                 message: "use the typed memory endpoint variant for the memory plugin".to_owned(),
             });
+        }
+        for argument in &self.arguments {
+            validate_multistring_token(field, argument)?;
+            if is_plugin_section_switch(argument) {
+                return Err(Error::InvalidArgument {
+                    field,
+                    message: "plugin arguments cannot switch plugin sections with -I, -P, or -O"
+                        .to_owned(),
+                });
+            }
         }
         Ok(())
     }
@@ -135,5 +168,32 @@ mod tests {
         assert_eq!(units[0], 0xfeff);
         assert!(units.contains(&0xffff));
         assert!(units.iter().filter(|&&unit| unit == 0xfeff).count() > 1);
+    }
+
+    #[test]
+    fn rejects_section_switches_and_multistring_delimiters() {
+        for invalid in [
+            PluginOptions::without_arguments(""),
+            PluginOptions::without_arguments("-O"),
+            PluginOptions::without_arguments("memory"),
+            PluginOptions::without_arguments(ffi::rustduck_memory_plugin_name()),
+            PluginOptions::without_arguments("null\u{ffff}-O"),
+            PluginOptions::new("null", ["-O", "memory"]),
+            PluginOptions::new("null", ["-I", "file"]),
+            PluginOptions::new("null", ["-P", "filter"]),
+            PluginOptions::new("null", ["ok", "bad\u{ffff}-O"]),
+        ] {
+            assert!(
+                matches!(
+                    invalid.validate_native("plugins"),
+                    Err(Error::InvalidArgument { .. })
+                ),
+                "plugin {invalid:?} must be rejected"
+            );
+        }
+        assert!(matches!(
+            validate_multistring_token("application_name", "app\u{ffff}-I"),
+            Err(Error::InvalidArgument { .. })
+        ));
     }
 }

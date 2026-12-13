@@ -3,8 +3,9 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::plugin::{PluginChain, PluginOptions};
-use crate::{Error, MemoryInput, MemoryOutput, Result};
+use crate::host::validate_non_negative_long;
+use crate::plugin::{PluginChain, PluginOptions, validate_multistring_token};
+use crate::{MemoryInput, MemoryOutput, Result};
 
 /// Input selected for a processor.
 #[derive(Clone)]
@@ -106,35 +107,31 @@ impl Default for ProcessorConfig {
 }
 
 pub(crate) fn validate(config: &ProcessorConfig) -> Result<()> {
-    for value in [
-        config.buffer_size,
-        config.max_flushed_packets,
-        config.max_input_packets,
-        config.max_output_packets,
-        config.initial_input_packets,
-        config.add_input_stuffing[0],
-        config.add_input_stuffing[1],
-        config.add_start_stuffing,
-        config.add_stop_stuffing,
-        config.bitrate,
-        config.bitrate_adjust_interval,
-        config.receive_timeout,
+    validate_multistring_token("application_name", &config.application_name)?;
+    for (field, value) in [
+        ("buffer_size", config.buffer_size),
+        ("max_flushed_packets", config.max_flushed_packets),
+        ("max_input_packets", config.max_input_packets),
+        ("max_output_packets", config.max_output_packets),
+        ("initial_input_packets", config.initial_input_packets),
+        ("add_input_stuffing", config.add_input_stuffing[0]),
+        ("add_input_stuffing", config.add_input_stuffing[1]),
+        ("add_start_stuffing", config.add_start_stuffing),
+        ("add_stop_stuffing", config.add_stop_stuffing),
+        ("bitrate", config.bitrate),
+        ("bitrate_adjust_interval", config.bitrate_adjust_interval),
+        ("receive_timeout", config.receive_timeout),
     ] {
-        if !fits_native_long(value) {
-            return Err(Error::InvalidArgument {
-                field: "processor option",
-                message: "does not fit the native long type".to_owned(),
-            });
-        }
+        validate_non_negative_long(field, value)?;
     }
     if let Some(ProcessorInput::Native(plugin)) = &config.input {
-        plugin.validate_not_memory("input")?;
+        plugin.validate_native("input")?;
     }
     if let Some(ProcessorOutput::Native(plugin)) = &config.output {
-        plugin.validate_not_memory("output")?;
+        plugin.validate_native("output")?;
     }
     for plugin in config.plugins.iter() {
-        plugin.validate_not_memory("plugins")?;
+        plugin.validate_native("plugins")?;
     }
     Ok(())
 }
@@ -151,9 +148,4 @@ pub(crate) fn memory_output(config: &ProcessorConfig) -> Option<Arc<MemoryOutput
         Some(ProcessorOutput::Memory(endpoint)) => Some(Arc::clone(endpoint)),
         _ => None,
     }
-}
-
-fn fits_native_long(value: i64) -> bool {
-    size_of::<std::ffi::c_long>() != size_of::<i32>()
-        || (i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&value)
 }

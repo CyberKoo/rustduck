@@ -3,7 +3,8 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::plugin::PluginOptions;
+use crate::host::{validate_bounded_long, validate_non_negative_long};
+use crate::plugin::{PluginOptions, validate_multistring_token};
 use crate::{Error, MemoryInput, MemoryOutput, Result};
 
 /// One typed switcher input.
@@ -121,41 +122,42 @@ pub(crate) fn validate(config: &InputSwitcherConfig) -> Result<()> {
     if config.inputs.is_empty() {
         return Err(Error::InvalidArgument {
             field: "inputs",
-            message: "must not be empty".to_owned(),
+            message: "must contain at least one input".to_owned(),
         });
     }
-    for value in [
-        config.first_input,
-        config.primary_input,
-        config.cycle_count,
-        config.buffered_packets,
-        config.max_input_packets,
-        config.max_output_packets,
-        config.sock_buffer,
-        config.remote_server_port,
-        config.receive_timeout,
-        config.event_udp_port,
-        config.event_ttl,
+    validate_multistring_token("application_name", &config.application_name)?;
+    for (field, value) in [
+        ("first_input", config.first_input),
+        ("cycle_count", config.cycle_count),
+        ("buffered_packets", config.buffered_packets),
+        ("max_input_packets", config.max_input_packets),
+        ("max_output_packets", config.max_output_packets),
+        ("sock_buffer", config.sock_buffer),
+        ("receive_timeout", config.receive_timeout),
     ] {
-        if !fits_native_long(value) {
-            return Err(Error::InvalidArgument {
-                field: "switcher option",
-                message: "does not fit the native long type".to_owned(),
-            });
-        }
+        validate_non_negative_long(field, value)?;
     }
+    validate_bounded_long("primary_input", config.primary_input, -1, i64::MAX)?;
+    validate_bounded_long(
+        "remote_server_port",
+        config.remote_server_port,
+        0,
+        i64::from(u16::MAX),
+    )?;
+    validate_bounded_long(
+        "event_udp_port",
+        config.event_udp_port,
+        0,
+        i64::from(u16::MAX),
+    )?;
+    validate_bounded_long("event_ttl", config.event_ttl, 0, i64::from(u8::MAX))?;
     for input in &config.inputs {
         if let SwitcherInput::Native(plugin) = input {
-            plugin.validate_not_memory("inputs")?;
+            plugin.validate_native("inputs")?;
         }
     }
     if let Some(SwitcherOutput::Native(plugin)) = &config.output {
-        plugin.validate_not_memory("output")?;
+        plugin.validate_native("output")?;
     }
     Ok(())
-}
-
-fn fits_native_long(value: i64) -> bool {
-    size_of::<std::ffi::c_long>() != size_of::<i32>()
-        || (i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&value)
 }

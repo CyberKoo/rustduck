@@ -154,3 +154,54 @@ fn install_dispatchers_reject_mismatched_handlers() {
         report_dispatcher_b
     ));
 }
+
+#[test]
+fn processor_and_switcher_bridge_reject_out_of_range_numeric_options() {
+    let report = ffi::rustduck_report_null().expect("null report");
+    let mut processor = ffi::rustduck_processor_new(&report).expect("processor");
+    let bad_processor_config = ffi::RustDuckProcessorConfig {
+        ignore_joint_termination: 0,
+        buffer_size: -1,
+        max_flushed_packets: 0,
+        max_input_packets: 0,
+        max_output_packets: 0,
+        initial_input_packets: 0,
+        add_input_stuffing_0: 0,
+        add_input_stuffing_1: 0,
+        add_start_stuffing: 0,
+        add_stop_stuffing: 0,
+        bitrate: 0,
+        bitrate_adjust_interval: 5_000,
+        receive_timeout: 0,
+        log_plugin_index: false,
+        plugins: Vec::new(),
+    };
+    assert!(ffi::rustduck_processor_start(processor.pin_mut(), &bad_processor_config).is_err());
+
+    let mut switcher = ffi::rustduck_input_switcher_new(&report).expect("switcher");
+    let mut bad_switcher_config = ffi::RustDuckInputSwitcherConfig {
+        fast_switch: false,
+        delayed_switch: false,
+        terminate: true,
+        reuse_port: false,
+        first_input: 0,
+        primary_input: -2,
+        cycle_count: 1,
+        buffered_packets: 0,
+        max_input_packets: 0,
+        max_output_packets: 0,
+        sock_buffer: 0,
+        remote_server_port: 0,
+        receive_timeout: 0,
+        event_udp_port: 0,
+        event_ttl: 0,
+        plugins: Vec::new(),
+        event_command: Vec::new(),
+        event_udp_address: Vec::new(),
+        event_local_address: Vec::new(),
+    };
+    assert!(ffi::rustduck_input_switcher_start(switcher.pin_mut(), &bad_switcher_config).is_err());
+    bad_switcher_config.primary_input = -1;
+    bad_switcher_config.event_ttl = 300;
+    assert!(ffi::rustduck_input_switcher_start(switcher.pin_mut(), &bad_switcher_config).is_err());
+}

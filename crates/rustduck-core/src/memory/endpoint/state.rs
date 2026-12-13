@@ -43,10 +43,12 @@ pub(super) fn release(state: &Mutex<EndpointState>) {
 }
 
 pub(super) fn record(state: &Mutex<EndpointState>, error: CallbackError) {
-    state
+    let mut state = state
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .callback_error = Some(error);
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if state.callback_error.is_none() {
+        state.callback_error = Some(error);
+    }
 }
 
 pub(super) fn take(state: &Mutex<EndpointState>) -> Option<CallbackError> {

@@ -59,6 +59,36 @@ pub(crate) fn invalid_state(
     }
 }
 
+pub(crate) fn validate_bounded_long(
+    field: &'static str,
+    value: i64,
+    min: i64,
+    max: i64,
+) -> Result<()> {
+    if value < min || value > max {
+        return Err(Error::InvalidArgument {
+            field,
+            message: format!("must be within {min}..={max}"),
+        });
+    }
+    if !fits_native_long(value) {
+        return Err(Error::InvalidArgument {
+            field,
+            message: "must fit the native long type".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_non_negative_long(field: &'static str, value: i64) -> Result<()> {
+    validate_bounded_long(field, value, 0, i64::MAX)
+}
+
+fn fits_native_long(value: i64) -> bool {
+    size_of::<std::ffi::c_long>() != size_of::<i32>()
+        || (i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&value)
+}
+
 #[cfg(test)]
 pub(crate) fn native_test_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();

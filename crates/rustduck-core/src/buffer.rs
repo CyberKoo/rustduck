@@ -1,5 +1,7 @@
 //! UTF-16 conversion at the safe/native boundary.
 
+use std::path::Path;
+
 /// Encodes one TSDuck ABI string with its required UTF-16 BOM.
 pub(crate) fn encode_utf16(value: &str) -> Vec<u8> {
     let mut units = Vec::with_capacity(value.len().saturating_add(1));
@@ -11,6 +13,21 @@ pub(crate) fn encode_utf16(value: &str) -> Vec<u8> {
         bytes.extend(unit.to_ne_bytes());
     }
     bytes
+}
+
+/// Validates a filesystem path as NUL-free UTF-8 and encodes it as UTF-16.
+pub(crate) fn encode_utf16_path(field: &'static str, path: &Path) -> crate::Result<Vec<u8>> {
+    let text = path.to_str().ok_or_else(|| crate::Error::InvalidArgument {
+        field,
+        message: "must be valid UTF-8 for TSDuck's UTF-16 file API".to_owned(),
+    })?;
+    if text.contains('\0') {
+        return Err(crate::Error::InvalidArgument {
+            field,
+            message: "must omit embedded NUL characters".to_owned(),
+        });
+    }
+    Ok(encode_utf16(text))
 }
 
 /// Decodes a complete UTF-16 byte buffer returned by the native boundary.

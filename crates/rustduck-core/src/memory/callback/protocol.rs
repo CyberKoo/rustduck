@@ -1,5 +1,6 @@
 //! Pure callback-protocol validation and typed endpoint routing.
 
+use crate::Error;
 use crate::transport_stream::TS_PACKET_SIZE;
 
 use crate::memory::endpoint::CallbackError;
@@ -91,6 +92,7 @@ fn route_output(
     }
     match endpoint.push_from_callback(request.data) {
         Ok(_) => Some(CallbackResponse::Output),
+        Err(Error::QueueClosed { .. }) => None,
         Err(_) => {
             endpoint.record_callback_error(CallbackError::QueueAborted);
             None

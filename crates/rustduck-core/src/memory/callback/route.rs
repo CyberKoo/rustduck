@@ -253,4 +253,103 @@ mod tests {
             Err(crate::Error::QueueAborted { .. })
         ));
     }
+
+    #[test]
+    fn output_callback_chunks_oversized_batches_without_aborting() {
+        let output = MemoryOutput::new(
+            NonZeroUsize::new(TS_PACKET_SIZE).expect("nonzero"),
+            MemoryQueuePolicy::Backpressure,
+        )
+        .expect("endpoint");
+        let consumer_output = std::sync::Arc::clone(&output);
+        let consumer = std::thread::spawn(move || {
+            let first = consumer_output.recv().expect("first chunk").expect("data");
+            let second = consumer_output.recv().expect("second chunk").expect("data");
+            (first, second)
+        });
+
+        let mut packets = [0x47; 2 * TS_PACKET_SIZE];
+        packets[TS_PACKET_SIZE + 3] = 0x11;
+        let response = dispatch(request(
+            output.inner.event_code(),
+            &plugin_name("memory"),
+            CallbackDirection::Output,
+            &packets,
+            0,
+        ));
+        assert!(matches!(response, Some(CallbackResponse::Output)));
+        let (first, second) = consumer.join().expect("consumer join");
+        assert_eq!(first, packets[..TS_PACKET_SIZE]);
+        assert_eq!(second, packets[TS_PACKET_SIZE..]);
+        assert_eq!(output.take_callback_error(), None);
+    }
+
+    #[test]
+    fn output_callback_after_close_preserves_queued_packets() {
+        let output = MemoryOutput::new(
+            NonZeroUsize::new(TS_PACKET_SIZE).expect("nonzero"),
+            MemoryQueuePolicy::Backpressure,
+        )
+        .expect("endpoint");
+        let name = plugin_name("memory");
+        let packet = [0x47; TS_PACKET_SIZE];
+        assert!(matches!(
+            dispatch(request(
+                output.inner.event_code(),
+                &name,
+                CallbackDirection::Output,
+                &packet,
+                0,
+            )),
+            Some(CallbackResponse::Output)
+        ));
+        output.close();
+        assert!(
+            dispatch(request(
+                output.inner.event_code(),
+                &name,
+                CallbackDirection::Output,
+                &packet,
+                0,
+            ))
+            .is_none()
+        );
+        assert_eq!(output.take_callback_error(), None);
+        assert_eq!(output.recv().expect("drain"), Some(packet.to_vec()));
+        assert_eq!(output.recv().expect("eof"), None);
+    }
+
+    #[test]
+    fn callback_retains_first_root_cause_error() {
+        let output = MemoryOutput::new(
+            NonZeroUsize::new(TS_PACKET_SIZE).expect("nonzero"),
+            MemoryQueuePolicy::Drop,
+        )
+        .expect("endpoint");
+        let name = plugin_name("memory");
+        assert!(
+            dispatch(request(
+                output.inner.event_code(),
+                &name,
+                CallbackDirection::Output,
+                &[0x47; TS_PACKET_SIZE - 1],
+                0,
+            ))
+            .is_none()
+        );
+        assert!(
+            dispatch(request(
+                output.inner.event_code(),
+                &name,
+                CallbackDirection::Output,
+                &[0x47; TS_PACKET_SIZE],
+                0,
+            ))
+            .is_none()
+        );
+        assert_eq!(
+            output.take_callback_error(),
+            Some(CallbackError::InvalidPacketAlignment)
+        );
+    }
 }

@@ -82,8 +82,23 @@ impl MemoryOutputInner {
     }
 
     pub(crate) fn push_from_callback(&self, data: &[u8]) -> Result<MemoryPushOutcome> {
-        self.queue
-            .push_shared(Arc::<[u8]>::from(data), "MemoryOutput")
+        let capacity = self.queue.capacity();
+        if data.len() <= capacity {
+            return self
+                .queue
+                .push_shared(Arc::<[u8]>::from(data), "MemoryOutput");
+        }
+        let mut outcome = MemoryPushOutcome::Accepted;
+        for chunk in data.chunks(capacity) {
+            if matches!(
+                self.queue
+                    .push_shared(Arc::<[u8]>::from(chunk), "MemoryOutput")?,
+                MemoryPushOutcome::Dropped
+            ) {
+                outcome = MemoryPushOutcome::Dropped;
+            }
+        }
+        Ok(outcome)
     }
 
     pub(crate) fn record_callback_error(&self, error: CallbackError) {
