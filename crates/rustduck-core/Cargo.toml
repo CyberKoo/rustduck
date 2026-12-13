@@ -1,6 +1,6 @@
 [package]
 name = "rustduck-core"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Safe typed TSDuck core bindings for rustduck"
@@ -13,13 +13,13 @@ categories = ["multimedia", "api-bindings"]
 
 [dependencies]
 cxx = "1.0"
-rustduck-sys = { version = "=1.1.0", path = "../rustduck-sys" }
+rustduck-sys = { version = "=1.2.0", path = "../rustduck-sys" }
 thiserror = "2.0"
 
 [dev-dependencies]
 # Turns on rustduck-sys' native fault-injection seams for this crate's own
 # tests through Cargo feature unification; downstream builds never see them.
-rustduck-sys = { version = "=1.1.0", path = "../rustduck-sys", features = ["native_test_hooks"] }
+rustduck-sys = { version = "=1.2.0", path = "../rustduck-sys", features = ["native_test_hooks"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

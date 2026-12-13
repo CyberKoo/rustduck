@@ -4,47 +4,26 @@
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-blue)](#requirements)
 [![TSDuck](https://img.shields.io/badge/TSDuck-3.44.x-informational)](#requirements)
 
-Call [TSDuck](https://tsduck.io/) 3.44 from Rust: build TSDuck plugin chains,
-exchange 188-byte TS packets in-process through bounded queues, and analyze a
-transport stream. Every fallible operation returns `Result`; plugin event codes
-are handled by the binding, and no raw TSDuck handle is exposed to callers.
-
 [English](README.md) · [简体中文](README_CN.md)
 
-## Status and scope
+`rustduck` provides safe Rust bindings for [TSDuck](https://tsduck.io/) 3.44.x. It wraps TSDuck plugin chains, in-process 188-byte MPEG-TS memory queues, stream analysis, section tables, and log forwarding behind typed Rust APIs that return `Result` and keep raw native handles internal.
 
-- **1.1.0** — a safe Rust API over version-matched TSDuck 3.44.x native adapters,
-  published as the `rustduck` facade, `rustduck-core`, `rustduck-sys`, and two
-  independently usable `rustduck-ext-*` crates.
-- This is a **binding**, not a pure-Rust reimplementation. TSDuck 3.44.x must be
-  installed to build, and its shared library must load at run time.
-- The Rust API and the snapshot models are stable; the native dependency behind
-  them is not. See [Stability and limitations](#stability-and-limitations).
-
-## AI-assisted development
-
-This project uses AI coding assistants as part of its development workflow.
-AI-assisted changes follow the rules in [`AGENTS.md`](AGENTS.md) and
-[`docs/ai/`](docs/ai/), covering architecture, native-safety boundaries,
-testing, and release policy.
+The workspace publishes `rustduck` (public facade), `rustduck-core` (safe implementation), `rustduck-sys` (raw FFI and CXX bridge), and two standalone pure-Rust extension crates (`rustduck-ext-transport-stream` and `rustduck-ext-resync`).
 
 ## Requirements
 
-- Rust 1.85 or later, edition 2024.
-- TSDuck 3.44.x with development headers and the runtime library. The build links
-  against the local installation.
+- Rust 1.85 or later (edition 2024).
+- TSDuck 3.44.x development headers and shared libraries installed on the build and runtime host.
 
-When TSDuck is not installed under a standard prefix:
+When TSDuck is installed outside standard system paths, point the build to it with environment variables:
 
-| Variable             | Purpose                                   |
-| -------------------- | ----------------------------------------- |
-| `TSDUCK_PREFIX`      | TSDuck installation prefix                |
-| `TSDUCK_INCLUDE_DIR` | Directory containing the TSDuck headers   |
-| `TSDUCK_LIBRARY_DIR` | Directory containing the TSDuck libraries |
+| Variable | Purpose |
+| --- | --- |
+| `TSDUCK_PREFIX` | TSDuck installation prefix (`include/` and `lib/` or `lib64/`) |
+| `TSDUCK_INCLUDE_DIR` | Directory containing TSDuck headers |
+| `TSDUCK_LIBRARY_DIR` | Directory containing TSDuck shared libraries |
 
-Build-selection paths and `tsconfig` values reject control characters before
-Cargo directives are emitted. Callback integration tests run against the
-installed TSDuck library.
+Setting any of these variables disables fallback lookups via `tsconfig` on `PATH` so headers and libraries come from a single installation. Build paths and `tsconfig` output are checked for control characters, and rpath directories are checked for commas, before Cargo linker directives are emitted.
 
 ## Installation
 
@@ -53,89 +32,53 @@ installed TSDuck library.
 rustduck = "1"
 ```
 
-## Quick start
+See the [API documentation on docs.rs](https://docs.rs/rustduck/latest/rustduck/) for a compiled quick-start example.
 
-The [`rustduck` API reference](https://docs.rs/rustduck/latest/rustduck/) contains
-a compiled quick-start example that analyzes 188-byte transport-stream packets.
+## Overview
 
-## Capabilities
+| Capability | API |
+| --- | --- |
+| Run a TSDuck plugin pipeline | [`TSProcessor`](https://docs.rs/rustduck/latest/rustduck/struct.TSProcessor.html) |
+| Switch between multiple inputs | [`InputSwitcher`](https://docs.rs/rustduck/latest/rustduck/struct.InputSwitcher.html) |
+| Transfer 188-byte TS packets in-process | `MemoryInput` / `MemoryOutput` |
+| Collect service, PID, CA, and bitrate statistics | [`TSAnalyzer`](https://docs.rs/rustduck/latest/rustduck/struct.TSAnalyzer.html) |
+| Configure and forward TSDuck logs | [`Report`](https://docs.rs/rustduck/latest/rustduck/struct.Report.html) / `ReportForwarder` |
+| Load, inspect, and serialize PSI/SI sections | [`SectionFile`](https://docs.rs/rustduck/latest/rustduck/struct.SectionFile.html) + `DuckContext` |
+| Monitor process and host resources | `SystemMonitor` |
 
-| Purpose                                                   | Type                           |
-| --------------------------------------------------------- | ------------------------------ |
-| Run a TSDuck plugin chain                                 | `TSProcessor`                  |
-| Switch the active input                                   | `InputSwitcher`                |
-| Exchange 188-byte TS packets in-process                   | `MemoryInput` / `MemoryOutput` |
-| Report services, PIDs, CA descriptors, and bitrates       | `TSAnalyzer`                   |
-| Emit and forward TSDuck log output                        | `Report` / `ReportForwarder`   |
-| Read and write sections and tables                        | `SectionFile` + `DuckContext`  |
-| Monitor host resource usage                               | `SystemMonitor`                |
-| Parse one 188-byte packet                                 | `ext-transport-stream`         |
-| Recover synchronization from 188 / 192 / 204-byte streams | `ext-resync`                   |
+### Optional pure-Rust extensions
 
-## Cargo features
+The extension crates have zero dependency on TSDuck and can be enabled via Cargo features or added directly as dependencies.
 
-| Feature                | Default | Enables                                                                                                    |
-| ---------------------- | ------- | ---------------------------------------------------------------------------------------------------------- |
-| `ext-transport-stream` | no      | Borrowed 188-byte packet parsing, header access, and continuity checks (`rustduck::ext::transport_stream`) |
-| `ext-resync`           | no      | Bounded stream resynchronization; also enables `ext-transport-stream` (`rustduck::ext::resync`)            |
-
-## Usage guides
-
-- [Processor and memory endpoints](https://docs.rs/rustduck/latest/rustduck/struct.TSProcessor.html)
-- [Transport-stream analyzer](https://docs.rs/rustduck/latest/rustduck/struct.TSAnalyzer.html)
-- [Reports and diagnostic forwarding](https://docs.rs/rustduck/latest/rustduck/struct.Report.html)
-- [Sections and tables](https://docs.rs/rustduck/latest/rustduck/struct.SectionFile.html)
-- [Packet parsing](https://docs.rs/rustduck/latest/rustduck/ext/transport_stream/)
-- [Stream resynchronization](https://docs.rs/rustduck/latest/rustduck/ext/resync/)
-
-The extension crates are independent pure-Rust implementations. Enable one with
-the matching facade feature, or depend on its package directly.
+| Feature | Default | Module | Scope |
+| --- | --- | --- | --- |
+| `ext-transport-stream` | off | [`rustduck::ext::transport_stream`](https://docs.rs/rustduck/latest/rustduck/ext/transport_stream/) | Borrowed 188-byte packet parsing, header decoding, and ISO/IEC 13818-1 continuity checks |
+| `ext-resync` | off | [`rustduck::ext::resync`](https://docs.rs/rustduck/latest/rustduck/ext/resync/) | Bounded stream resynchronization for 188-, 192-, 204-byte, and custom record layouts (enables `ext-transport-stream`) |
 
 ## Threading and lifecycle
 
-- `TSProcessor`, `InputSwitcher`, `SystemMonitor`, `TSAnalyzer`, `DuckContext`,
-  `Report`, and `SectionFile` are `!Send + !Sync` and stay on their creating
-  thread.
-- Memory endpoints are the exception: they are `Send + Sync` and may move between
-  threads.
-- To stop a running processor from another thread, clone `abort_token()` and call
-  `request()`. Waiting and destruction remain on the creating thread; a `request()`
-  aborts bound memory queues to wake blocked callbacks and callers. After
-  orderly termination waiting completes, queued output remains available for draining;
-  requests after destruction are no-ops.
-- If `start` fails after reaching TSDuck, the host is `Failed` and cannot be
-  reused; construct a new one.
+- Native owners (`TSProcessor`, `InputSwitcher`, `SystemMonitor`, `TSAnalyzer`, `DuckContext`, `Report`, `SectionFile`) are `!Send + !Sync` and stay on their creating thread.
+- `MemoryInput`, `MemoryOutput`, and `AbortToken` are `Send + Sync` and can be shared across threads.
+- Calling `AbortToken::request()` from another thread wakes blocked memory queues and requests processor termination. Requests issued before or during `start()` stay effective through startup, while requests after completion or drop are ignored. Waiting and destruction remain on the processor's owning thread.
+- `TSProcessor::try_wait()` checks termination status without blocking using an internal native waiter thread.
+- When a processor or input switcher terminates cleanly, bound memory inputs close to wake blocked producers while queued output remains readable until drained.
+- `SystemMonitor::wait_for_termination()` must be called after `stop()`.
+- A host whose `start()` fails after invoking TSDuck enters `HostState::Failed` and cannot be restarted; create a new instance instead.
 
-## Stability and limitations
+## Compatibility and constraints
 
-- `rustduck-sys::bridge::ffi` owners retain their native reports, contexts,
-  and registered handlers through dependent destruction. The raw `tspy*` ABI
-  retains its caller-managed ownership requirements.
-- Legacy raw `LogCallback`, `PluginCallback`, and their constructors are
-  deprecated because their declarations differ from TSDuck's ABI and can cause
-  undefined behavior. Use the `Utf16` callback types and constructors. The safe
-  bridge uses the corrected native callback contracts.
+- **TSDuck version**: Only TSDuck 3.44.x is supported. The build script verifies the header major and minor version, and ABI integration tests verify the linked runtime library.
+- **Analyzer internals**: TSDuck exposes per-PID and per-service analyzer statistics only through protected members of `ts::TSAnalyzer`. `rustduck-sys` reads them in a version-matched C++ subclass; changes to those fields in future TSDuck releases may require adapter updates.
+- **Report forwarding**: TSDuck's callback-report C ABI carries no per-instance user data, so a process has one active forwarding destination at a time. Multiple reports can share it by cloning the same `ReportForwarder`. Callback reports reject `AsyncReportConfig::timed_log`.
+- **Native bridge vs raw ABI**: `rustduck-sys::bridge::ffi` handles retain their native reports, contexts, and handlers until dependent objects finish destruction. The raw `tspy*` declarations in `rustduck-sys::raw` require manual caller ownership. Legacy `LogCallback`, `PluginCallback`, and their constructors are deprecated due to an ABI mismatch with TSDuck; use the `Utf16` variants instead.
 
-- Only TSDuck 3.44.x is supported. The build validates the header major/minor,
-  and the repository ABI integration test validates the linked runtime
-  major/minor. Patch versions remain compatible by policy rather than an exact
-  equality check.
-- The analyzer has no stable TSDuck public API behind it: statistics are read from
-  TSDuck's documented protected subclass state through a version-matched adapter.
-  A TSDuck change to those fields can break the build or change reported values.
-  See [`TSAnalyzer`](https://docs.rs/rustduck/latest/rustduck/struct.TSAnalyzer.html).
-- TSDuck's callback-report ABI has no per-report userdata, so a process has one
-  forwarding destination. Several reports may share it by cloning the same
-  `ReportForwarder`; callback reports reject `AsyncReportConfig::timed_log`.
+## Development and references
 
-## Documentation
-
-- API reference: <https://docs.rs/rustduck>
+- API documentation: <https://docs.rs/rustduck>
 - Changelog: [CHANGELOG.md](CHANGELOG.md)
 - Repository: <https://github.com/CyberKoo/rustduck>
-- 简体中文: [README_CN.md](README_CN.md)
+- Contribution and AI workflow rules: [`AGENTS.md`](AGENTS.md) and [`docs/ai/`](docs/ai/)
 
 ## License
 
-BSD-3-Clause. See [LICENSE](LICENSE). Third-party notices, including TSDuck's
-BSD 2-Clause License, are in [THIRD-PARTY.md](THIRD-PARTY.md).
+Licensed under BSD-3-Clause. See [LICENSE](LICENSE). Third-party notices, including TSDuck's BSD 2-Clause license, are listed in [THIRD-PARTY.md](THIRD-PARTY.md).

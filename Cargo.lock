@@ -192,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "rustduck"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "rustduck-core",
  "rustduck-ext-resync",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "rustduck-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "cxx",
  "rustduck-sys",
@@ -210,18 +210,18 @@ dependencies = [
 
 [[package]]
 name = "rustduck-ext-resync"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "rustduck-ext-transport-stream",
 ]
 
 [[package]]
 name = "rustduck-ext-transport-stream"
-version = "1.1.0"
+version = "1.2.0"
 
 [[package]]
 name = "rustduck-sys"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "cc",
  "cxx",
